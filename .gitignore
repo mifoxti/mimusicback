@@ -40,5 +40,10 @@ out/
 ### User uploads (layout kept via .gitkeep; do not commit binaries) ###
 music_storage/*
 !music_storage/.gitkeep
+file_storage/*
+!file_storage/.gitkeep
 file_storage/**/*
 !file_storage/**/.gitkeep
+!file_storage/releases/
+!file_storage/releases/android/
+!file_storage/releases/android/manifest.json
