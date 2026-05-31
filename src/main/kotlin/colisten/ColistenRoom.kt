@@ -72,6 +72,9 @@ object ColistenRoomManager {
         val id = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
         lock.withLock {
+            if (isOpen) {
+                closeOpenRoomsForOwnerLocked(ownerId)
+            }
             roomState[id] = RoomState(
                 roomId = id,
                 ownerId = ownerId,
@@ -103,7 +106,38 @@ object ColistenRoomManager {
     fun getState(roomId: String): RoomState? = roomState[roomId]
 
     fun listOpenRoomStates(): List<RoomState> = lock.withLock {
-        roomState.values.filter { it.isOpen }.sortedByDescending { it.wallClockMs }
+        roomState.values
+            .filter { it.isOpen }
+            .groupBy { it.ownerId }
+            .map { (_, rooms) ->
+                rooms.maxWith(
+                    compareBy<RoomState> { it.participantIds.size }
+                        .thenBy { it.wallClockMs },
+                )!!
+            }
+            .sortedWith(
+                compareByDescending<RoomState> { it.participantIds.size }
+                    .thenByDescending { it.wallClockMs },
+            )
+    }
+
+    private fun closeOpenRoomsForOwnerLocked(ownerId: Int, exceptRoomId: String? = null) {
+        val staleIds = roomState.filterValues { state ->
+            state.ownerId == ownerId && state.isOpen && state.roomId != exceptRoomId
+        }.keys.toList()
+        for (roomId in staleIds) {
+            removeRoomLocked(roomId)
+        }
+    }
+
+    private fun removeRoomLocked(roomId: String) {
+        rooms.remove(roomId)
+        roomState.remove(roomId)
+        guestPriorityUntilMs.remove(roomId)
+        lastGuestCommandVersion.remove(roomId)
+        lastGuestCommandState.remove(roomId)
+        recentRemoteCommandAtMs.keys.removeIf { key -> key.startsWith("$roomId|") }
+        userActiveRoom.filterValues { it == roomId }.keys.forEach { userActiveRoom.remove(it) }
     }
 
     /** Атомарно обновить состояние (инкремент версии и метки времени). */
@@ -189,13 +223,7 @@ object ColistenRoomManager {
                 out = next
             }
             if (list.isEmpty() && userId == st?.ownerId) {
-                rooms.remove(roomId)
-                roomState.remove(roomId)
-                guestPriorityUntilMs.remove(roomId)
-                lastGuestCommandVersion.remove(roomId)
-                lastGuestCommandState.remove(roomId)
-                recentRemoteCommandAtMs.keys.removeIf { key -> key.startsWith("$roomId|") }
-                userActiveRoom.filterValues { it == roomId }.keys.forEach { userActiveRoom.remove(it) }
+                removeRoomLocked(roomId)
                 out = null
             }
         }

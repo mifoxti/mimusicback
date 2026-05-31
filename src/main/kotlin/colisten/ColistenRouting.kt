@@ -45,6 +45,7 @@ data class OpenRoomSummaryRemote(
     val trackId: Int?,
     val trackTitle: String?,
     val trackArtist: String?,
+    val durationSeconds: Int? = null,
     val positionSeconds: Double,
     val playing: Boolean,
     val listenersCount: Int,
@@ -184,9 +185,10 @@ fun Application.configureColistenRouting() {
                 else {
                     Tracks.selectAll().where { Tracks.id inList trackIds }
                         .associate {
-                            it[Tracks.id].toInt() to Pair(
+                            it[Tracks.id].toInt() to Triple(
                                 it[Tracks.title],
                                 it[Tracks.artists].primaryArtist().ifBlank { null },
+                                it[Tracks.durationMs]?.div(1000),
                             )
                         }
                 }
@@ -200,6 +202,7 @@ fun Application.configureColistenRouting() {
                     trackId = s.trackId,
                     trackTitle = tm?.first,
                     trackArtist = tm?.second,
+                    durationSeconds = tm?.third,
                     positionSeconds = s.positionSeconds,
                     playing = s.playing,
                     listenersCount = s.participantIds.size,

@@ -100,8 +100,15 @@ fun fileStorageRoot(): File {
         "covers/tracks",
         "covers/playlists",
         "covers/albums",
+        "releases/android",
     ).forEach { rel ->
         File(root, rel).also { sub -> if (!sub.exists()) sub.mkdirs() }
     }
     return root
 }
+
+/** Каталог Android-релизов: `releases/android/manifest.json` + APK. */
+fun androidReleasesDirectory(): File =
+    File(fileStorageRoot(), "releases/android").also { dir ->
+        if (!dir.exists()) dir.mkdirs()
+    }

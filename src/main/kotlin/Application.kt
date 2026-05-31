@@ -33,6 +33,8 @@ import com.example.features.recommendations.configureRecommendationRouting
 import com.example.features.albums.configureAlbumRouting
 import com.example.features.charts.configureChartsRouting
 import com.example.features.studio.configureStudioStatsRouting
+import com.example.features.appupdate.AndroidReleaseService
+import com.example.features.appupdate.configureAppUpdateRouting
 import com.example.features.playlists.configurePlaylistRouting
 import com.example.services.MusicScanner
 import io.ktor.server.application.*
@@ -52,6 +54,7 @@ fun main() {
 fun Application.module() {
     val musicStorageDir = musicStorageDirectory()
     fileStorageRoot()
+    AndroidReleaseService.refresh(this)
 
     DatabaseFactory.init()
     val scannerUploaderId = ensureBootstrapUploaderUserId()
@@ -83,6 +86,7 @@ fun Application.module() {
     configureListeningHistoryRouting()
     configureChartsRouting()
     configureStudioStatsRouting()
+    configureAppUpdateRouting()
     configureLovedTracksRouting()
     configureArtistRouting()
     configureFriendRouting()

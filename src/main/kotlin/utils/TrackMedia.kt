@@ -120,6 +120,7 @@ private fun runFfmpegCoverFrameExtract(
     }
 }
 
+
 /**
  * Извлекает встроенную картинку из ID3v2, конвертирует через [SafeImage], сохраняет как PNG.
  * @return относительный ключ в [file_storage] или null, если встроенной нет или конвертация не удалась.
