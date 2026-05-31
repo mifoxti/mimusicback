@@ -91,8 +91,9 @@ fun Application.module() {
 
     if (getenv("MUSIC_SCAN_ENABLED")?.equals("false", ignoreCase = true) != true) {
         val musicScanner = MusicScanner(musicStorageDir, scannerUploaderId)
-        // Запускаем сканирование каждые 60 минут (не каждую секунду)
         CoroutineScope(Dispatchers.IO).launch {
+            musicScanner.scanAndUpdateDatabase()
+            musicScanner.backfillMissingCovers()
             while (true) {
                 delay(TimeUnit.MINUTES.toMillis(60))
                 musicScanner.scanAndUpdateDatabase()

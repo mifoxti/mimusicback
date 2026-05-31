@@ -1,8 +1,11 @@
 package com.example.services
 
+import com.example.config.uploadMaxBytes
 import com.example.database.Genres
 import com.example.database.TrackGenres
 import com.example.database.Tracks
+import com.example.utils.audioFileForTrack
+import com.example.utils.persistEmbeddedCoverFromMp3File
 import com.mpatric.mp3agic.Mp3File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -10,6 +13,7 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
+import org.jetbrains.exposed.sql.update
 import java.io.File
 import java.security.MessageDigest
 import java.time.OffsetDateTime
@@ -18,6 +22,30 @@ class MusicScanner(
     private val musicDir: File,
     private val bootstrapUploaderUserId: Long,
 ) {
+
+    /** Однократно подтягивает встроенные обложки для треков без [Tracks.coverStorageKey]. */
+    suspend fun backfillMissingCovers() {
+        val rows = newSuspendedTransaction {
+            Tracks.selectAll().where { Tracks.coverStorageKey.isNull() }.toList()
+        }
+        for (row in rows) {
+            val trackId = row[Tracks.id]
+            val audioKey = row[Tracks.audioStorageKey] ?: continue
+            val file = withContext(Dispatchers.IO) {
+                audioFileForTrack(audioKey)?.takeIf { it.isFile }
+            } ?: continue
+            val coverKey = withContext(Dispatchers.IO) {
+                persistEmbeddedCoverFromMp3File(file, trackId, uploadMaxBytes())
+            } ?: continue
+            newSuspendedTransaction {
+                Tracks.update({ Tracks.id eq trackId }) {
+                    it[Tracks.coverStorageKey] = coverKey
+                    it[Tracks.updatedAt] = OffsetDateTime.now()
+                }
+            }
+            println("Backfilled cover for track id=$trackId (${file.name})")
+        }
+    }
 
     suspend fun scanAndUpdateDatabase() {
         val mp3Files = withContext(Dispatchers.IO) {
@@ -53,7 +81,7 @@ class MusicScanner(
         val artistsList = if (artist.isNullOrBlank()) emptyList() else listOf(artist)
         val relativePath = file.relativeTo(musicDir).path.replace('\\', '/')
 
-        newSuspendedTransaction {
+        val trackId = newSuspendedTransaction {
             val trackId = Tracks.insert {
                 it[Tracks.uploaderUserId] = bootstrapUploaderUserId
                 it[Tracks.title] = title
@@ -72,6 +100,18 @@ class MusicScanner(
                     it[TrackGenres.genreId] = otherId
                     it[TrackGenres.weight] = 1.0
                     it[TrackGenres.genreSource] = "scanner"
+                }
+            }
+            trackId
+        }
+
+        withContext(Dispatchers.IO) {
+            persistEmbeddedCoverFromMp3File(file, trackId, uploadMaxBytes())?.let { coverKey ->
+                newSuspendedTransaction {
+                    Tracks.update({ Tracks.id eq trackId }) {
+                        it[Tracks.coverStorageKey] = coverKey
+                        it[Tracks.updatedAt] = OffsetDateTime.now()
+                    }
                 }
             }
         }

@@ -1,19 +1,26 @@
 package com.example.features.tracks
 
 import com.example.database.AlbumTracks
+import com.example.database.ListenEvents
 import com.example.database.PlaylistTracks
 import com.example.database.RecommendationEvents
 import com.example.database.Thoughts
 import com.example.database.TrackGenres
 import com.example.database.TrackLikes
 import com.example.database.Tracks
+import com.example.database.UserNowPlaying
 import com.example.services.TrackGenreService
+import com.example.config.uploadMaxBytes
 import com.example.utils.audioFileForTrack
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.utils.coverBase64ForApiList
 import com.example.utils.currentUserId
 import com.example.utils.deleteTrackMediaFiles
+import com.example.utils.persistEmbeddedCoverFromMp3File
 import com.example.utils.primaryArtist
 import com.example.utils.readTrackCoverBytes
+import java.time.OffsetDateTime
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.http.content.*
@@ -115,6 +122,10 @@ fun Application.configureTrackRouting() {
                 }
                 val audio = row[Tracks.audioStorageKey]
                 val cover = row[Tracks.coverStorageKey]
+                ListenEvents.deleteWhere { ListenEvents.trackId eq trackId }
+                UserNowPlaying.update({ UserNowPlaying.trackId eq trackId }) {
+                    it[UserNowPlaying.trackId] = null
+                }
                 TrackGenres.deleteWhere { TrackGenres.trackId eq trackId }
                 TrackLikes.deleteWhere { TrackLikes.trackId eq trackId }
                 PlaylistTracks.deleteWhere { PlaylistTracks.trackId eq trackId }
@@ -242,10 +253,33 @@ fun Application.configureTrackRouting() {
                 return@get
             }
 
-            val bytes = readTrackCoverBytes(
-                row[Tracks.audioStorageKey],
-                row[Tracks.coverStorageKey],
-            )
+            val audioKey = row[Tracks.audioStorageKey]
+            var coverKey = row[Tracks.coverStorageKey]
+
+            var bytes = readTrackCoverBytes(audioKey, coverKey)
+            if (bytes == null && coverKey.isNullOrBlank()) {
+                val audioFile = audioFileForTrack(audioKey)
+                if (audioFile != null && audioFile.isFile) {
+                    val persisted = withContext(Dispatchers.IO) {
+                        persistEmbeddedCoverFromMp3File(
+                            audioFile,
+                            trackId,
+                            uploadMaxBytes(),
+                        )
+                    }
+                    if (persisted != null) {
+                        coverKey = persisted
+                        newSuspendedTransaction {
+                            Tracks.update({ Tracks.id eq trackId }) {
+                                it[Tracks.coverStorageKey] = persisted
+                                it[Tracks.updatedAt] = OffsetDateTime.now()
+                            }
+                        }
+                        bytes = readTrackCoverBytes(audioKey, coverKey)
+                    }
+                }
+            }
+
             if (bytes != null) {
                 call.respondBytes(bytes, ContentType.Image.Any)
             } else {
