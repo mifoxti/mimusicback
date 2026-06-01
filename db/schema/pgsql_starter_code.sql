@@ -149,6 +149,7 @@ CREATE TABLE IF NOT EXISTS public.invite_keys
     id bigserial NOT NULL,
     key_code text NOT NULL,
     creator_user_id bigint NOT NULL,
+    issued_by_user_id bigint,
     created_at timestamp with time zone,
     revoked_at timestamp with time zone,
     notes text,
@@ -185,6 +186,7 @@ CREATE TABLE IF NOT EXISTS public.notifications
     entity_ref text,
     entity_id bigint,
     payload_json jsonb,
+    broadcast_id text,
     read_at timestamp with time zone,
     created_at timestamp with time zone,
     PRIMARY KEY (id)

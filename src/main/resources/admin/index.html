@@ -1,0 +1,902 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MiMusic — модерация</title>
+  <style>
+    :root {
+      --bg: #1a1418;
+      --card: #2a2228;
+      --border: #4a3d48;
+      --text: #f5eef2;
+      --muted: #b8a8b0;
+      --accent: #c98bb0;
+      --danger: #e57373;
+      --warn: #ffb74d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    h1 { margin: 0; font-size: 1.25rem; font-weight: 600; }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 12px 20px;
+    }
+    .tabs button {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    .tabs button.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #1a1418;
+    }
+    main { padding: 0 20px 40px; max-width: 1100px; margin: 0 auto; }
+    .login {
+      max-width: 360px;
+      margin: 80px auto;
+      padding: 24px;
+      background: var(--card);
+      border-radius: 16px;
+      border: 1px solid var(--border);
+    }
+    .login input, .card input, .card textarea, .notify-form input, .notify-form textarea {
+      width: 100%;
+      padding: 10px 12px;
+      margin: 8px 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #1a1418;
+      color: var(--text);
+      font: inherit;
+    }
+    .card textarea { min-height: 72px; resize: vertical; }
+    .login button, .card button, header button, .notify-form button {
+      background: var(--accent);
+      color: #1a1418;
+      border: none;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.danger { background: var(--danger); color: #fff; }
+    button.ghost {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    button.small { padding: 6px 12px; font-size: 0.85rem; }
+    .grid { display: grid; gap: 16px; }
+    .card {
+      display: grid;
+      grid-template-columns: 96px 1fr auto;
+      gap: 16px;
+      align-items: start;
+      padding: 16px;
+      background: var(--card);
+      border-radius: 16px;
+      border: 1px solid var(--border);
+    }
+    .card.moderation { border-color: var(--warn); }
+    .card.thought-card { grid-template-columns: 1fr auto; }
+    .card img.cover {
+      width: 96px;
+      height: 96px;
+      object-fit: cover;
+      border-radius: 12px;
+      background: #1a1418;
+    }
+    .meta { font-size: 0.85rem; color: var(--muted); margin-bottom: 8px; }
+    .badge-warn {
+      display: inline-block;
+      background: rgba(255, 183, 77, 0.2);
+      color: var(--warn);
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      margin-left: 6px;
+    }
+    label { font-size: 0.75rem; color: var(--muted); display: block; margin-top: 8px; }
+    .actions { display: flex; flex-direction: column; gap: 8px; min-width: 120px; }
+    .hidden { display: none !important; }
+    #status { padding: 8px 20px; color: var(--muted); font-size: 0.9rem; }
+    .check-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+    .file-row { margin: 8px 0; }
+    .file-row input[type=file] { font-size: 0.8rem; color: var(--muted); max-width: 100%; }
+    .uploader-row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+    .uploader-row input { flex: 1; min-width: 80px; margin: 0; }
+    .search-results {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .search-results button {
+      background: transparent;
+      border: none;
+      color: var(--accent);
+      cursor: pointer;
+      padding: 0 4px;
+      text-decoration: underline;
+    }
+    .notify-form {
+      max-width: 560px;
+      padding: 20px;
+      background: var(--card);
+      border-radius: 16px;
+      border: 1px solid var(--border);
+    }
+    .hint { font-size: 0.8rem; color: var(--muted); margin: 0 0 12px; }
+    .key-code { font-family: ui-monospace, monospace; font-size: 0.95rem; letter-spacing: 0.04em; }
+    .invite-form { max-width: 560px; padding: 20px; background: var(--card); border-radius: 16px; border: 1px solid var(--border); margin-bottom: 20px; }
+    .invite-form .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+    .invite-form .row input { flex: 1; min-width: 120px; margin: 0; }
+    .keys-list .card { grid-template-columns: 48px 1fr auto; }
+    .keys-list .card img.cover { width: 48px; height: 48px; border-radius: 50%; }
+    .preview-img { max-width: 120px; max-height: 120px; border-radius: 8px; margin: 8px 0; display: none; }
+    .ops-grid { display: grid; gap: 16px; max-width: 900px; }
+    .ops-card { padding: 16px; background: var(--card); border-radius: 16px; border: 1px solid var(--border); }
+    .ops-card h3 { margin: 0 0 12px; font-size: 1rem; }
+    .ops-console {
+      font-family: ui-monospace, monospace;
+      font-size: 0.8rem;
+      background: #120e12;
+      padding: 12px;
+      border-radius: 8px;
+      white-space: pre-wrap;
+      max-height: 200px;
+      overflow: auto;
+      color: #c8b8c0;
+    }
+    .ops-card textarea.code {
+      min-height: 160px;
+      font-family: ui-monospace, monospace;
+      font-size: 0.8rem;
+    }
+  </style>
+</head>
+<body>
+  <div id="loginView" class="login">
+    <h1>MiMusic Admin</h1>
+    <p class="meta">Пароль из <code>ADMIN_PANEL_PASSWORD</code> на сервере</p>
+    <input id="passwordInput" type="password" placeholder="Пароль" autocomplete="current-password" />
+    <button id="loginBtn" type="button">Войти</button>
+    <p id="loginError" class="meta" style="color: var(--danger);"></p>
+  </div>
+
+  <div id="appView" class="hidden">
+    <header>
+      <h1>MiMusic — модерация</h1>
+      <button id="logoutBtn" type="button" class="ghost">Выйти</button>
+    </header>
+    <div class="tabs">
+      <button type="button" data-tab="tracks" class="active">Треки</button>
+      <button type="button" data-tab="moderation">Очередь</button>
+      <button type="button" data-tab="users">Пользователи</button>
+      <button type="button" data-tab="thoughts">Мысли</button>
+      <button type="button" data-tab="notifications">Уведомления</button>
+      <button type="button" data-tab="invites">Ключи</button>
+      <button type="button" data-tab="server">Сервер</button>
+    </div>
+    <p id="status"></p>
+    <main>
+      <div id="tracksPanel" class="grid"></div>
+      <div id="moderationPanel" class="grid hidden"></div>
+      <div id="usersPanel" class="grid hidden"></div>
+      <div id="thoughtsPanel" class="grid hidden"></div>
+      <div id="notificationsPanel" class="hidden">
+        <div class="notify-form">
+          <h2 style="margin-top:0;font-size:1.1rem">Отправить уведомление</h2>
+          <p class="hint">Появляются в приложении: Профиль → колокольчик → «Уведомления» (не в шторке Android). Снимите «Всем», если шлёте по ID.</p>
+          <label>Заголовок</label>
+          <input id="notifyTitle" type="text" placeholder="Например: Обновление" />
+          <label>Текст</label>
+          <textarea id="notifyBody" placeholder="Текст сообщения…"></textarea>
+          <label>ID пользователя (один)</label>
+          <input id="notifyUserId" type="number" placeholder="Пусто — см. ниже" />
+          <label>Несколько ID через запятую</label>
+          <input id="notifyUserIds" type="text" placeholder="12, 34, 56" />
+          <label>Фото (опционально)</label>
+          <div class="file-row"><input type="file" id="notifyImageFile" accept="image/*" /></div>
+          <img id="notifyImagePreview" class="preview-img" alt="" />
+          <label>ID трека (вложение)</label>
+          <input id="notifyTrackId" type="number" placeholder="Пусто — без трека" />
+          <label>ID плейлиста (вложение)</label>
+          <input id="notifyPlaylistId" type="number" placeholder="Пусто — без плейлиста" />
+          <div class="check-row">
+            <input type="checkbox" id="notifyBroadcast" />
+            <label for="notifyBroadcast" style="margin:0">Всем пользователям (кроме служебных)</label>
+          </div>
+          <button type="button" id="notifySendBtn">Отправить</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;margin:24px 0 12px;flex-wrap:wrap">
+          <h2 style="font-size:1.1rem;margin:0">История рассылок</h2>
+          <button type="button" class="ghost small" id="notifyHistoryRefresh">Обновить</button>
+        </div>
+        <p class="hint">Удалить одно или всю пачку (broadcastId). Загружается при открытии вкладки.</p>
+        <div id="notifyHistoryList" class="grid"></div>
+      </div>
+      <div id="serverPanel" class="hidden ops-grid">
+        <div class="ops-card">
+          <h3>Состояние</h3>
+          <pre id="opsStatus" class="ops-console">Загрузка…</pre>
+          <button type="button" class="ghost small" id="opsStatusRefresh">Обновить</button>
+        </div>
+        <div class="ops-card">
+          <h3>manifest.json (OTA)</h3>
+          <textarea id="opsManifest" class="code" spellcheck="false"></textarea>
+          <button type="button" id="opsManifestSave">Сохранить manifest</button>
+        </div>
+        <div class="ops-card">
+          <h3>Загрузка APK</h3>
+          <p class="hint">Имя файла из manifest (apkFileName), обычно latest.apk</p>
+          <div class="file-row"><input type="file" id="opsApkFile" accept=".apk,application/vnd.android.package-archive" /></div>
+          <button type="button" id="opsApkUpload">Загрузить APK</button>
+        </div>
+        <div class="ops-card">
+          <h3>.env</h3>
+          <p class="hint" id="opsEnvPath"></p>
+          <textarea id="opsEnv" class="code" spellcheck="false"></textarea>
+          <button type="button" id="opsEnvSave">Сохранить .env</button>
+          <p class="hint">После сохранения перезапустите сервер. Секреты не уходят в git.</p>
+        </div>
+      </div>
+      <div id="invitesPanel" class="hidden">
+        <div class="invite-form">
+          <h2 style="margin-top:0;font-size:1.1rem">Генерация ключей</h2>
+          <p class="hint">Формат XXXXX-XXXXX-XXXXX. По умолчанию «создатель» — пользователь mifoxti.</p>
+          <div class="row">
+            <div style="flex:1">
+              <label>Количество (1–100)</label>
+              <input id="inviteCount" type="number" min="1" max="100" value="5" />
+            </div>
+            <div style="flex:1">
+              <label>ID создателя</label>
+              <input id="inviteIssuerId" type="number" placeholder="mifoxti" />
+            </div>
+            <button type="button" id="inviteGenerateBtn">Сгенерировать</button>
+          </div>
+          <div class="check-row">
+            <input type="checkbox" id="inviteShowRevoked" />
+            <label for="inviteShowRevoked" style="margin:0">Показать отозванные</label>
+          </div>
+        </div>
+        <div id="inviteKeysList" class="grid keys-list"></div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const KEY = 'mimusic_admin_key';
+    let adminKey = sessionStorage.getItem(KEY) || '';
+
+    const loginView = document.getElementById('loginView');
+    const appView = document.getElementById('appView');
+    const statusEl = document.getElementById('status');
+
+    const panels = {
+      tracks: document.getElementById('tracksPanel'),
+      moderation: document.getElementById('moderationPanel'),
+      users: document.getElementById('usersPanel'),
+      thoughts: document.getElementById('thoughtsPanel'),
+      notifications: document.getElementById('notificationsPanel'),
+      invites: document.getElementById('invitesPanel'),
+      server: document.getElementById('serverPanel'),
+    };
+
+    let notifyImageUrl = null;
+
+    async function parseJsonResponse(res) {
+      const text = await res.text();
+      if (!text || !text.trim()) return {};
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Error(text.slice(0, 200) || 'Некорректный ответ сервера');
+      }
+    }
+
+    function headers(json = true) {
+      const h = { 'X-Admin-Key': adminKey };
+      if (json) h['Content-Type'] = 'application/json';
+      return h;
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch('/admin/api' + path, {
+        ...options,
+        headers: { ...headers(!(options.body instanceof FormData)), ...(options.headers || {}) },
+      });
+      if (res.status === 401) {
+        logout();
+        throw new Error('Сессия истекла — войдите снова');
+      }
+      return res;
+    }
+
+    function logout() {
+      adminKey = '';
+      sessionStorage.removeItem(KEY);
+      appView.classList.add('hidden');
+      loginView.classList.remove('hidden');
+    }
+
+    document.getElementById('logoutBtn').onclick = logout;
+
+    document.getElementById('loginBtn').onclick = async () => {
+      const password = document.getElementById('passwordInput').value;
+      const err = document.getElementById('loginError');
+      err.textContent = '';
+      try {
+        const res = await fetch('/admin/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password }),
+        });
+        if (!res.ok) {
+          err.textContent = 'Неверный пароль';
+          return;
+        }
+        adminKey = password;
+        sessionStorage.setItem(KEY, password);
+        loginView.classList.add('hidden');
+        appView.classList.remove('hidden');
+        loadTracks();
+      } catch (e) {
+        err.textContent = e.message || 'Ошибка входа';
+      }
+    };
+
+    document.querySelectorAll('.tabs button').forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll('.tabs button').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const tab = btn.dataset.tab;
+        Object.entries(panels).forEach(([k, el]) => el.classList.toggle('hidden', k !== tab));
+        if (tab === 'tracks') loadTracks();
+        else if (tab === 'moderation') loadModeration();
+        else if (tab === 'users') loadUsers();
+        else if (tab === 'thoughts') loadThoughts();
+        else if (tab === 'notifications') loadNotificationHistory();
+        else if (tab === 'invites') loadInviteKeys();
+        else if (tab === 'server') loadServerOps();
+      };
+    });
+
+    document.getElementById('notifyHistoryRefresh').onclick = () => loadNotificationHistory();
+
+    async function loadNotificationHistory() {
+      const panel = document.getElementById('notifyHistoryList');
+      panel.innerHTML = '<p class="meta">Загрузка истории…</p>';
+      try {
+        const res = await api('/notifications?limit=200');
+        const data = await parseJsonResponse(res);
+        if (!res.ok) {
+          throw new Error(data.error || res.statusText || 'Ошибка загрузки');
+        }
+        const items = data;
+        if (!Array.isArray(items)) throw new Error('Unexpected response');
+        panel.innerHTML = '';
+        statusEl.textContent = `В истории: ${items.length} записей`;
+        const batchSeen = new Set();
+        items.forEach((n) => {
+          const el = document.createElement('div');
+          el.className = 'card thought-card';
+          const readLabel = n.read ? 'прочитано' : 'не прочитано';
+          const batch = n.broadcastId || '—';
+          const showBatchBtn = n.broadcastId && !batchSeen.has(n.broadcastId);
+          if (n.broadcastId) batchSeen.add(n.broadcastId);
+          el.innerHTML = `
+            <div>
+              <div class="meta">#${n.id} · batch <code>${escapeHtml(batch)}</code> · @${escapeHtml(n.recipientNickname || n.recipientUserId || '?')} · ${readLabel}</div>
+              <div class="meta">${escapeHtml(n.createdAt || '')}</div>
+              <strong>${escapeHtml(n.title || '—')}</strong>
+              <p style="margin:8px 0 0;font-size:0.9rem;color:var(--muted)">${escapeHtml(n.body || '')}</p>
+            </div>
+            <div class="actions">
+              <button type="button" data-act="del-one">Удалить</button>
+              ${showBatchBtn ? '<button type="button" class="danger" data-act="del-batch">Удалить всю рассылку</button>' : ''}
+            </div>`;
+          el.querySelector('[data-act=del-one]').onclick = async () => {
+            if (!confirm('Удалить это уведомление у пользователя?')) return;
+            await api('/notifications/' + n.id, { method: 'DELETE' });
+            loadNotificationHistory();
+          };
+          const batchBtn = el.querySelector('[data-act=del-batch]');
+          if (batchBtn) {
+            batchBtn.onclick = async () => {
+              if (!confirm('Удалить всю рассылку (все получатели с этим batch)?')) return;
+              const r = await api('/notifications/batch/' + encodeURIComponent(n.broadcastId), { method: 'DELETE' });
+              const d = await parseJsonResponse(r);
+              statusEl.textContent = 'Удалено: ' + (d.deleted ?? 0);
+              loadNotificationHistory();
+            };
+          }
+          panel.appendChild(el);
+        });
+      } catch (e) {
+        statusEl.textContent = e.message;
+      }
+    }
+
+    document.getElementById('notifyImageFile').onchange = async (e) => {
+      const file = e.target.files[0];
+      const preview = document.getElementById('notifyImagePreview');
+      notifyImageUrl = null;
+      preview.style.display = 'none';
+      if (!file) return;
+      const fd = new FormData();
+      fd.append('file', file);
+      try {
+        const res = await api('/notifications/upload-image', { method: 'POST', body: fd });
+        const data = await parseJsonResponse(res);
+        if (!res.ok) throw new Error(data.error || 'Ошибка загрузки');
+        notifyImageUrl = data.imageUrl;
+        preview.src = data.imageUrl + '?t=' + Date.now();
+        preview.style.display = 'block';
+        statusEl.textContent = 'Фото загружено';
+      } catch (err) {
+        statusEl.textContent = err.message;
+      }
+    };
+
+    document.getElementById('notifySendBtn').onclick = async () => {
+      const title = document.getElementById('notifyTitle').value.trim();
+      const body = document.getElementById('notifyBody').value.trim();
+      const broadcast = document.getElementById('notifyBroadcast').checked;
+      const uidRaw = document.getElementById('notifyUserId').value.trim();
+      const idsRaw = document.getElementById('notifyUserIds').value.trim();
+      const trackRaw = document.getElementById('notifyTrackId').value.trim();
+      const playlistRaw = document.getElementById('notifyPlaylistId').value.trim();
+      const payload = { title, body, broadcast };
+      if (uidRaw) payload.recipientUserId = Number(uidRaw);
+      if (idsRaw) {
+        payload.recipientUserIds = idsRaw.split(/[,;\s]+/).map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n));
+      }
+      if (notifyImageUrl) payload.imageUrl = notifyImageUrl;
+      if (trackRaw) payload.trackId = Number(trackRaw);
+      if (playlistRaw) payload.playlistId = Number(playlistRaw);
+      try {
+        statusEl.textContent = broadcast ? 'Рассылка… подождите' : 'Отправка…';
+        const res = await api('/notifications/send', { method: 'POST', body: JSON.stringify(payload) });
+        const data = await parseJsonResponse(res);
+        if (!res.ok) throw new Error(data.error || 'Ошибка отправки');
+        let msg = data.async
+          ? `Рассылка ${data.sent} пользователям запущена в фоне (batch ${data.broadcastId || ''})`
+          : `Отправлено: ${data.sent}`;
+        if (data.invalidRecipientIds && data.invalidRecipientIds.length) {
+          msg += `. Не найдены ID: ${data.invalidRecipientIds.join(', ')}`;
+        }
+        if (data.failedUserIds && data.failedUserIds.length) {
+          msg += `. Ошибка записи для ID: ${data.failedUserIds.join(', ')}`;
+        }
+        if (broadcast && (uidRaw || idsRaw)) {
+          msg += ' (при «всем» список ID игнорируется)';
+        }
+        statusEl.textContent = msg;
+        loadNotificationHistory();
+      } catch (e) {
+        statusEl.textContent = e.message;
+      }
+    };
+
+    document.getElementById('inviteGenerateBtn').onclick = async () => {
+      const count = Number(document.getElementById('inviteCount').value) || 1;
+      const issuerRaw = document.getElementById('inviteIssuerId').value.trim();
+      const body = { count };
+      if (issuerRaw) body.issuedByUserId = Number(issuerRaw);
+      try {
+        const res = await api('/invite-keys/generate', { method: 'POST', body: JSON.stringify(body) });
+        const data = await parseJsonResponse(res);
+        if (!res.ok) throw new Error(data.error || 'Ошибка');
+        statusEl.textContent = `Создано ключей: ${data.keys.length}`;
+        loadInviteKeys();
+      } catch (e) {
+        statusEl.textContent = e.message;
+      }
+    };
+
+    document.getElementById('inviteShowRevoked').onchange = () => loadInviteKeys();
+
+    async function loadInviteKeys() {
+      const panel = document.getElementById('inviteKeysList');
+      panel.innerHTML = '';
+      const revoked = document.getElementById('inviteShowRevoked').checked;
+      try {
+        const res = await api('/invite-keys?limit=200&includeRevoked=' + revoked);
+        const items = await parseJsonResponse(res);
+        if (!Array.isArray(items)) throw new Error('Unexpected response');
+        statusEl.textContent = `Ключей: ${items.length}`;
+        items.forEach((k) => {
+          const el = document.createElement('div');
+          el.className = 'card';
+          const avatar = k.issuedByAvatarUrl || '';
+          const revokedBadge = k.revokedAt ? '<span class="badge-warn">отозван</span>' : '';
+          el.innerHTML = `
+            <img class="cover" src="${avatar}" alt="" loading="lazy" />
+            <div>
+              <div class="meta">#${k.id} · ${escapeHtml(k.issuedByNickname || '?')} (id ${k.issuedByUserId || '—'}) ${revokedBadge}</div>
+              <div class="key-code">${escapeHtml(k.keyCode)}</div>
+              <div class="meta">${escapeHtml(k.createdAt || '')}${k.notes ? ' · ' + escapeHtml(k.notes) : ''}</div>
+            </div>
+            <div class="actions">
+              ${k.revokedAt ? '' : '<button type="button" class="danger" data-act="revoke">Отозвать</button>'}
+            </div>`;
+          const revokeBtn = el.querySelector('[data-act=revoke]');
+          if (revokeBtn) {
+            revokeBtn.onclick = async () => {
+              if (!confirm('Отозвать ключ ' + k.keyCode + '?')) return;
+              await api('/invite-keys/' + k.id + '/revoke', { method: 'POST' });
+              loadInviteKeys();
+            };
+          }
+          panel.appendChild(el);
+        });
+      } catch (e) {
+        statusEl.textContent = e.message;
+      }
+    }
+
+    function artistsToInput(artists, artist) {
+      if (Array.isArray(artists) && artists.length) return artists.join(', ');
+      return artist || '';
+    }
+
+    function parseArtists(str) {
+      return str.split(/[,;]/).map((s) => s.trim()).filter(Boolean);
+    }
+
+    function renderTrackCard(t, panel, { moderation = false } = {}) {
+      const el = document.createElement('div');
+      el.className = 'card' + (moderation || t.moderationPending ? ' moderation' : '');
+      const prev = t.previousUploaderLabel ? ` · был: ${escapeHtml(t.previousUploaderLabel)}` : '';
+      const modBadge = t.moderationPending ? '<span class="badge-warn">модерация</span>' : '';
+      el.innerHTML = `
+        <img class="cover" src="${t.coverUrl}?t=${Date.now()}" alt="" loading="lazy" />
+        <div>
+          <div class="meta">#${t.id} · загрузил: ${escapeHtml(t.uploaderNickname || '')} (${t.uploaderUserId})${prev}${modBadge}</div>
+          <label>Название</label>
+          <input data-f="title" value="${escapeAttr(t.title)}" />
+          <label>Исполнители (через запятую)</label>
+          <input data-f="artists" value="${escapeAttr(artistsToInput(t.artists, t.artist))}" />
+          <label>ID загрузившего</label>
+          <div class="uploader-row">
+            <input data-f="uploaderUserId" type="number" value="${t.uploaderUserId}" />
+            <input data-f="uploaderSearch" type="text" placeholder="Поиск ника…" />
+            <button type="button" class="ghost small" data-act="search-uploader">Найти</button>
+          </div>
+          <div class="search-results" data-uploader-results></div>
+          ${moderation ? `<div class="check-row">
+            <input type="checkbox" data-f="clearModeration" id="clr-${t.id}" />
+            <label for="clr-${t.id}" style="margin:0">Снять с модерации</label>
+          </div>` : ''}
+          <label>Новая обложка (PNG/JPEG)</label>
+          <div class="file-row"><input type="file" accept="image/*" data-f="coverFile" /></div>
+          <label>Новый аудиофайл (MP3/WAV/M4A)</label>
+          <div class="file-row"><input type="file" accept="audio/*,.mp3,.m4a,.wav" data-f="audioFile" /></div>
+        </div>
+        <div class="actions">
+          <button type="button" data-act="save">Сохранить метаданные</button>
+          <button type="button" data-act="upload-cover">Загрузить обложку</button>
+          <button type="button" data-act="upload-audio">Заменить аудио</button>
+          <button type="button" class="danger" data-act="delete">Удалить</button>
+        </div>`;
+
+      el.querySelector('[data-act=search-uploader]').onclick = async () => {
+        const q = el.querySelector('[data-f=uploaderSearch]').value.trim();
+        const box = el.querySelector('[data-uploader-results]');
+        box.textContent = '';
+        if (!q) return;
+        const res = await api(`/users/search?q=${encodeURIComponent(q)}`);
+        const list = await res.json();
+        list.forEach((u) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = `#${u.id} ${u.nickname}`;
+          b.onclick = () => {
+            el.querySelector('[data-f=uploaderUserId]').value = u.id;
+            box.textContent = `Выбран: #${u.id} ${u.nickname}`;
+          };
+          box.appendChild(b);
+          box.appendChild(document.createTextNode(' '));
+        });
+        if (!list.length) box.textContent = 'Никого не найдено';
+      };
+
+      el.querySelector('[data-act=save]').onclick = async () => {
+        const body = {
+          title: el.querySelector('[data-f=title]').value.trim(),
+          artists: parseArtists(el.querySelector('[data-f=artists]').value),
+          uploaderUserId: Number(el.querySelector('[data-f=uploaderUserId]').value),
+        };
+        const clr = el.querySelector('[data-f=clearModeration]');
+        if (clr && clr.checked) body.clearModeration = true;
+        const res = await api(`/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify(body) });
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.error || 'Ошибка');
+        }
+        statusEl.textContent = `Трек #${t.id} сохранён`;
+      };
+
+      el.querySelector('[data-act=upload-cover]').onclick = async () => {
+        const file = el.querySelector('[data-f=coverFile]').files[0];
+        if (!file) { statusEl.textContent = 'Выберите файл обложки'; return; }
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await api(`/tracks/${t.id}/cover`, { method: 'POST', body: fd });
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.error || 'Ошибка обложки');
+        }
+        el.querySelector('.cover').src = `${t.coverUrl}?t=${Date.now()}`;
+        statusEl.textContent = `Обложка #${t.id} обновлена`;
+      };
+
+      el.querySelector('[data-act=upload-audio]').onclick = async () => {
+        const file = el.querySelector('[data-f=audioFile]').files[0];
+        if (!file) { statusEl.textContent = 'Выберите аудиофайл'; return; }
+        statusEl.textContent = `Загрузка аудио #${t.id}…`;
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await api(`/tracks/${t.id}/audio`, { method: 'POST', body: fd });
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.error || 'Ошибка аудио');
+        }
+        statusEl.textContent = `Аудио #${t.id} заменено`;
+      };
+
+      el.querySelector('[data-act=delete]').onclick = async () => {
+        if (!confirm(`Удалить трек #${t.id}?`)) return;
+        await api(`/tracks/${t.id}`, { method: 'DELETE' });
+        el.remove();
+      };
+
+      panel.appendChild(el);
+    }
+
+    async function loadTracks() {
+      statusEl.textContent = 'Загрузка треков…';
+      const panel = panels.tracks;
+      panel.innerHTML = '';
+      try {
+        const res = await api('/tracks?limit=200');
+        const items = await res.json();
+        statusEl.textContent = `Треков: ${items.length}`;
+        items.forEach((t) => renderTrackCard(t, panel));
+      } catch (e) {
+        statusEl.textContent = e.message;
+      }
+    }
+
+    async function loadModeration() {
+      statusEl.textContent = 'Загрузка очереди модерации…';
+      const panel = panels.moderation;
+      panel.innerHTML = '';
+      try {
+        const res = await api('/tracks/moderation?limit=200');
+        const items = await res.json();
+        statusEl.textContent = `В очереди: ${items.length}`;
+        if (!items.length) {
+          panel.innerHTML = '<p class="meta">Очередь пуста. Треки попадают сюда после удаления автора.</p>';
+          return;
+        }
+        items.forEach((t) => renderTrackCard(t, panel, { moderation: true }));
+      } catch (e) {
+        statusEl.textContent = e.message;
+      }
+    }
+
+    async function loadUsers() {
+      statusEl.textContent = 'Загрузка пользователей…';
+      const panel = panels.users;
+      panel.innerHTML = '';
+      try {
+        const res = await api('/users?limit=200');
+        const items = await res.json();
+        statusEl.textContent = `Пользователей: ${items.length}`;
+        items.forEach((u) => {
+          const el = document.createElement('div');
+          el.className = 'card';
+          el.innerHTML = `
+            <img class="cover" src="${u.avatarUrl}" alt="" loading="lazy" />
+            <div>
+              <div class="meta">#${u.id}${u.isAdmin ? ' · admin' : ''}${u.email ? ' · ' + escapeHtml(u.email) : ''}</div>
+              <label>Ник</label>
+              <input data-f="nickname" value="${escapeAttr(u.nickname)}" />
+              <div class="check-row">
+                <input type="checkbox" data-f="isAdmin" ${u.isAdmin ? 'checked' : ''} id="adm-${u.id}" />
+                <label for="adm-${u.id}" style="margin:0">Администратор</label>
+              </div>
+              <label>Новый аватар</label>
+              <div class="file-row"><input type="file" data-f="avatarFile" accept="image/*" /></div>
+            </div>
+            <div class="actions">
+              <button type="button" data-act="save">Сохранить</button>
+              <button type="button" data-act="upload-avatar">Загрузить аватар</button>
+              <button type="button" class="danger" data-act="delete">Удалить</button>
+            </div>`;
+          el.querySelector('[data-act=save]').onclick = async () => {
+            const nickname = el.querySelector('[data-f=nickname]').value.trim();
+            const isAdmin = el.querySelector('[data-f=isAdmin]').checked;
+            await api(`/users/${u.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ nickname, isAdmin }),
+            });
+            statusEl.textContent = `Пользователь #${u.id} сохранён`;
+          };
+          el.querySelector('[data-act=upload-avatar]').onclick = async () => {
+            const file = el.querySelector('[data-f=avatarFile]').files[0];
+            if (!file) { statusEl.textContent = 'Выберите изображение'; return; }
+            const fd = new FormData();
+            fd.append('file', file);
+            const res = await api(`/users/${u.id}/avatar`, { method: 'POST', body: fd });
+            const data = await parseJsonResponse(res);
+            if (!res.ok) throw new Error(data.error || 'Ошибка');
+            el.querySelector('.cover').src = u.avatarUrl + '?t=' + Date.now();
+            statusEl.textContent = `Аватар #${u.id} обновлён`;
+          };
+          el.querySelector('[data-act=delete]').onclick = async () => {
+            if (!confirm(`Удалить ${u.nickname}? Треки останутся и уйдут в очередь модерации.`)) return;
+            const res = await api(`/users/${u.id}`, { method: 'DELETE' });
+            const data = await parseJsonResponse(res);
+            statusEl.textContent = `Удалён. В модерацию: ${data.tracksSentToModeration ?? 0} треков`;
+            el.remove();
+          };
+          panel.appendChild(el);
+        });
+      } catch (e) {
+        statusEl.textContent = e.message;
+      }
+    }
+
+    async function loadThoughts() {
+      statusEl.textContent = 'Загрузка мыслей…';
+      const panel = panels.thoughts;
+      panel.innerHTML = '';
+      try {
+        const res = await api('/thoughts?limit=200');
+        const items = await res.json();
+        statusEl.textContent = `Мыслей: ${items.length}`;
+        items.forEach((th) => {
+          const el = document.createElement('div');
+          el.className = 'card thought-card';
+          el.innerHTML = `
+            <div>
+              <div class="meta">#${th.id} · @${escapeHtml(th.authorNickname || th.authorUserId)} · ${escapeHtml(th.createdAt || '')}</div>
+              <label>Текст</label>
+              <textarea data-f="body">${escapeAttr(th.bodyText || '')}</textarea>
+              <label>attachmentType (0=нет, 1=трек, 2=плейлист)</label>
+              <input data-f="attachType" type="number" value="${th.attachmentType ?? 0}" />
+              <label>attachmentTrackId</label>
+              <input data-f="attachTrack" type="number" value="${th.attachmentTrackId ?? ''}" />
+              <label>attachmentPlaylistId</label>
+              <input data-f="attachPlaylist" type="number" value="${th.attachmentPlaylistId ?? ''}" />
+            </div>
+            <div class="actions">
+              <button type="button" data-act="save">Сохранить</button>
+              <button type="button" class="danger" data-act="delete">Удалить</button>
+            </div>`;
+          el.querySelector('[data-act=save]').onclick = async () => {
+            const body = {
+              bodyText: el.querySelector('[data-f=body]').value,
+              attachmentType: Number(el.querySelector('[data-f=attachType]').value),
+              attachmentTrackId: Number(el.querySelector('[data-f=attachTrack]').value) || null,
+              attachmentPlaylistId: Number(el.querySelector('[data-f=attachPlaylist]').value) || null,
+            };
+            await api(`/thoughts/${th.id}`, { method: 'PATCH', body: JSON.stringify(body) });
+            statusEl.textContent = `Мысль #${th.id} сохранена`;
+          };
+          el.querySelector('[data-act=delete]').onclick = async () => {
+            if (!confirm(`Удалить мысль #${th.id}?`)) return;
+            await api(`/thoughts/${th.id}`, { method: 'DELETE' });
+            el.remove();
+          };
+          panel.appendChild(el);
+        });
+      } catch (e) {
+        statusEl.textContent = e.message;
+      }
+    }
+
+    function escapeAttr(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    }
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    }
+
+    async function loadServerOps() {
+      const statusEl2 = document.getElementById('opsStatus');
+      statusEl2.textContent = 'Загрузка…';
+      try {
+        const [stRes, envRes, manRes] = await Promise.all([
+          api('/ops/status'),
+          api('/ops/env'),
+          api('/ops/manifest'),
+        ]);
+        const st = await parseJsonResponse(stRes);
+        const env = await parseJsonResponse(envRes);
+        const man = await parseJsonResponse(manRes);
+        if (!stRes.ok) throw new Error(st.error || 'status failed');
+        statusEl2.textContent =
+          `Uptime: ${st.uptimeSec}s  |  Heap: ${st.heapUsedMb}/${st.heapMaxMb} MB\n` +
+          `DB: ${st.dbOk ? 'OK' : 'FAIL ' + (st.dbError || '')}\n` +
+          `Users: ${st.usersCount}  Tracks: ${st.tracksCount}  Admin notif: ${st.adminNotificationsCount}\n` +
+          `OTA: ${st.otaVersionName || '—'} (${st.otaVersionCode ?? '—'})  APK ready: ${st.otaApkReady}\n` +
+          `Music: ${st.musicStoragePath}  Files: ${st.fileStoragePath}`;
+        if (envRes.ok) {
+          document.getElementById('opsEnvPath').textContent = env.path || '';
+          document.getElementById('opsEnv').value = env.content || '';
+        }
+        if (manRes.ok) {
+          document.getElementById('opsManifest').value = man.content || '';
+        }
+      } catch (e) {
+        statusEl2.textContent = 'Ошибка: ' + e.message;
+      }
+    }
+
+    document.getElementById('opsStatusRefresh').onclick = () => loadServerOps();
+
+    document.getElementById('opsManifestSave').onclick = async () => {
+      const content = document.getElementById('opsManifest').value;
+      const res = await api('/ops/manifest', { method: 'PUT', body: JSON.stringify({ content }) });
+      const data = await parseJsonResponse(res);
+      if (!res.ok) throw new Error(data.error || 'Ошибка');
+      statusEl.textContent = 'manifest.json сохранён';
+      loadServerOps();
+    };
+
+    document.getElementById('opsEnvSave').onclick = async () => {
+      if (!confirm('Сохранить .env? Перезапустите сервер после изменения.')) return;
+      const content = document.getElementById('opsEnv').value;
+      const res = await api('/ops/env', { method: 'PUT', body: JSON.stringify({ content }) });
+      const data = await parseJsonResponse(res);
+      if (!res.ok) throw new Error(data.error || 'Ошибка');
+      statusEl.textContent = '.env сохранён — перезапустите Ktor';
+    };
+
+    document.getElementById('opsApkUpload').onclick = async () => {
+      const file = document.getElementById('opsApkFile').files[0];
+      if (!file) { statusEl.textContent = 'Выберите APK'; return; }
+      statusEl.textContent = 'Загрузка APK…';
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await api('/ops/apk?fileName=' + encodeURIComponent(file.name), { method: 'POST', body: fd });
+      const data = await parseJsonResponse(res);
+      if (!res.ok) throw new Error(data.error || 'Ошибка');
+      statusEl.textContent = `APK загружен: ${data.fileName} (${data.sizeBytes} байт)`;
+      loadServerOps();
+    };
+
+    if (adminKey) {
+      loginView.classList.add('hidden');
+      appView.classList.remove('hidden');
+      loadTracks();
+    }
+  </script>
+</body>
+</html>

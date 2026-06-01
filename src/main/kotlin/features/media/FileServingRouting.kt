@@ -59,6 +59,20 @@ fun Application.configureFileServingRouting() {
             call.respond(LocalFileContent(file, ContentType.Image.PNG))
         }
 
+        get("/notifications/images/{name}") {
+            val name = call.parameters["name"]?.trim().orEmpty()
+            if (name.isEmpty() || name.contains("..") || name.contains('/') || name.contains('\\')) {
+                call.respond(HttpStatusCode.BadRequest)
+                return@get
+            }
+            val file = File(fileStorageRoot(), "notifications/images/$name")
+            if (!file.isFile) {
+                call.respond(HttpStatusCode.NotFound)
+                return@get
+            }
+            call.respond(LocalFileContent(file, ContentType.Image.PNG))
+        }
+
         get("/users/{id}/avatar") {
             val id = call.parameters["id"]?.toLongOrNull() ?: run {
                 call.respond(HttpStatusCode.BadRequest)

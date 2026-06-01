@@ -20,11 +20,13 @@ import java.time.OffsetDateTime
 private const val TYPE_FRIEND_REQUEST = 10
 private const val TYPE_FRIEND_ACCEPTED = 11
 private const val TYPE_COLISTEN_INVITE = 20
+private const val TYPE_ADMIN_MESSAGE = 30
 
 private fun typeToString(t: Int): String = when (t) {
     TYPE_FRIEND_REQUEST -> "friend_request"
     TYPE_FRIEND_ACCEPTED -> "friend_accepted"
     TYPE_COLISTEN_INVITE -> "colisten_invite"
+    TYPE_ADMIN_MESSAGE -> "admin_message"
     else -> "unknown_$t"
 }
 

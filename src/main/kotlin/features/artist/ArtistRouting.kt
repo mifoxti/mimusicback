@@ -4,8 +4,10 @@ import com.example.database.Thoughts
 import com.example.database.TrackLikes
 import com.example.database.Tracks
 import com.example.database.Users
+import com.example.utils.artistsDisplay
 import com.example.utils.coverBase64ForApiList
-import com.example.utils.primaryArtist
+import com.example.utils.readTrackCoverBytes
+import java.util.Base64
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.response.*
@@ -62,7 +64,7 @@ fun Application.configureArtistRouting() {
                         ArtistSong(
                             id = trackId.toInt(),
                             title = trackRow[Tracks.title],
-                            artist = trackRow[Tracks.artists].primaryArtist(),
+                            artist = trackRow[Tracks.artists].artistsDisplay(),
                             coverArt = coverBase64ForApiList(
                                 trackRow[Tracks.audioStorageKey],
                                 trackRow[Tracks.coverStorageKey],
@@ -73,10 +75,10 @@ fun Application.configureArtistRouting() {
 
                     val heroCoverArt = if (!isRegistered) {
                         matching.firstOrNull()?.let { trackRow ->
-                            coverBase64ForApiList(
+                            readTrackCoverBytes(
                                 trackRow[Tracks.audioStorageKey],
                                 trackRow[Tracks.coverStorageKey],
-                            )
+                            )?.let { bytes -> Base64.getEncoder().encodeToString(bytes) }
                         }
                     } else {
                         null

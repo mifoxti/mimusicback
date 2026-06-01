@@ -5,6 +5,7 @@ import com.example.database.Tracks
 import com.example.database.Users
 import com.example.utils.coverBase64ForApiList
 import com.example.utils.currentUserId
+import com.example.utils.artistsDisplay
 import com.example.utils.primaryArtist
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -100,7 +101,7 @@ fun Application.configureSearchRouting() {
                     SearchRemote(
                         id = trackId.toInt(),
                         title = row[Tracks.title],
-                        artist = row[Tracks.artists].primaryArtist().ifBlank { null },
+                        artist = row[Tracks.artists].artistsDisplay().ifBlank { null },
                         duration = row[Tracks.durationMs]?.div(1000),
                         coverArt = coverBase64ForApiList(row[Tracks.audioStorageKey], row[Tracks.coverStorageKey]),
                         isLiked = userId != null && likedTrackIds.contains(trackId),

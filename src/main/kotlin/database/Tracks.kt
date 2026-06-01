@@ -14,6 +14,8 @@ object Tracks : Table("tracks") {
     val durationMs = integer("duration_ms").nullable()
     val createdAt = timestampWithTimeZone("created_at").nullable()
     val updatedAt = timestampWithTimeZone("updated_at").nullable()
+    val moderationPending = bool("moderation_pending").default(false)
+    val previousUploaderLabel = text("previous_uploader_label").nullable()
 
     override val primaryKey = PrimaryKey(id)
 }

@@ -5,7 +5,8 @@ import com.example.database.InviteKeys
 import com.example.database.Friendships
 import com.example.database.Playlists
 import com.example.database.Tracks
-import com.example.database.UserNowPlaying
+import com.example.database.clearUserNowPlaying
+import com.example.database.upsertUserNowPlaying
 import com.example.database.Users
 import com.example.features.tracks.TrackRemote
 import com.example.services.ListenStatsService
@@ -14,7 +15,10 @@ import com.example.utils.DefaultIdentityAvatar
 import com.example.utils.coverBase64ForApiList
 import com.example.utils.currentUserId
 import com.example.utils.isValidEmail
+import com.example.utils.generateInviteKeyBody
+import com.example.utils.isValidInviteKeyBody
 import com.example.utils.normalizeInviteCode
+import com.example.utils.artistsDisplay
 import com.example.utils.primaryArtist
 import com.example.utils.sha256Hex
 import io.ktor.http.*
@@ -34,24 +38,12 @@ import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransacti
 import org.jetbrains.exposed.sql.update
 import java.io.File
 import java.time.OffsetDateTime
-import kotlin.random.Random
 
 private sealed class ProfileUpdateResult {
     data object Ok : ProfileUpdateResult()
     data object ConflictNickname : ProfileUpdateResult()
     data object ConflictEmail : ProfileUpdateResult()
 }
-
-private val inviteKeyBodyRegex = Regex("^[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}$")
-
-private fun generateInviteKeyBody(): String {
-    val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-    fun segment(): String = List(5) { alphabet[Random.nextInt(alphabet.length)] }.joinToString("")
-    return "${segment()}-${segment()}-${segment()}"
-}
-
-private fun isValidInviteKeyBody(normalized: String): Boolean =
-    inviteKeyBodyRegex.matches(normalized)
 
 fun Application.configureProfileRouting() {
     routing {
@@ -128,7 +120,7 @@ fun Application.configureProfileRouting() {
                     TrackRemote(
                         id = tid.toInt(),
                         title = row[Tracks.title],
-                        artist = row[Tracks.artists].primaryArtist().ifBlank { null },
+                        artist = row[Tracks.artists].artistsDisplay().ifBlank { null },
                         duration = row[Tracks.durationMs]?.div(1000),
                         cover = coverBase64ForApiList(row[Tracks.audioStorageKey], row[Tracks.coverStorageKey]),
                         genres = genreMap[tid].orEmpty(),
@@ -173,15 +165,13 @@ fun Application.configureProfileRouting() {
             }
             val tid = body.trackId?.toLong()
             val ok = newSuspendedTransaction {
-                UserNowPlaying.deleteWhere { UserNowPlaying.userId eq uid }
-                if (tid == null) return@newSuspendedTransaction true
+                if (tid == null) {
+                    clearUserNowPlaying(uid)
+                    return@newSuspendedTransaction true
+                }
                 val exists = Tracks.selectAll().where { Tracks.id eq tid }.any()
                 if (!exists) return@newSuspendedTransaction false
-                UserNowPlaying.insert {
-                    it[UserNowPlaying.userId] = uid
-                    it[UserNowPlaying.trackId] = tid
-                    it[UserNowPlaying.updatedAt] = OffsetDateTime.now()
-                }
+                upsertUserNowPlaying(uid, tid)
                 true
             }
             if (!ok) {
@@ -383,6 +373,7 @@ fun Application.configureProfileRouting() {
                     if (existing != null) {
                         InviteKeys.update({ InviteKeys.creatorUserId eq uid }) {
                             it[InviteKeys.keyCode] = chosen
+                            it[InviteKeys.issuedByUserId] = uid
                             it[InviteKeys.revokedAt] = null
                             it[InviteKeys.notes] = "User rotated invite key"
                         }
@@ -390,6 +381,7 @@ fun Application.configureProfileRouting() {
                         InviteKeys.insert {
                             it[InviteKeys.keyCode] = chosen
                             it[InviteKeys.creatorUserId] = uid
+                            it[InviteKeys.issuedByUserId] = uid
                             it[InviteKeys.createdAt] = OffsetDateTime.now()
                             it[InviteKeys.revokedAt] = null
                             it[InviteKeys.notes] = "User invite key"

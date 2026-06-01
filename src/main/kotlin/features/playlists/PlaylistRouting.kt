@@ -6,6 +6,7 @@ import com.example.database.Playlists
 import com.example.database.Tracks
 import com.example.database.Users
 import com.example.utils.currentUserId
+import com.example.utils.artistsDisplay
 import com.example.utils.primaryArtist
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -261,7 +262,7 @@ fun Application.configurePlaylistRouting() {
                     position = pos,
                     trackId = tr[Tracks.id].toInt(),
                     title = tr[Tracks.title],
-                    artist = tr[Tracks.artists].primaryArtist().ifBlank { null },
+                    artist = tr[Tracks.artists].artistsDisplay().ifBlank { null },
                 )
             }
             val ownerNick = newSuspendedTransaction {

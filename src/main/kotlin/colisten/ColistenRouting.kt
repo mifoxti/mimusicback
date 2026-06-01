@@ -2,8 +2,9 @@ package com.example.colisten
 
 import com.example.database.Tracks
 import com.example.database.Users
-import com.example.database.Notifications
+import com.example.services.insertNotificationAndPush
 import com.example.utils.currentUserId
+import com.example.utils.artistsDisplay
 import com.example.utils.primaryArtist
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -14,7 +15,6 @@ import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.and
-import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import java.time.OffsetDateTime
@@ -187,7 +187,7 @@ fun Application.configureColistenRouting() {
                         .associate {
                             it[Tracks.id].toInt() to Triple(
                                 it[Tracks.title],
-                                it[Tracks.artists].primaryArtist().ifBlank { null },
+                                it[Tracks.artists].artistsDisplay().ifBlank { null },
                                 it[Tracks.durationMs]?.div(1000),
                             )
                         }
@@ -243,28 +243,22 @@ fun Application.configureColistenRouting() {
                 call.respond(mapOf("invited" to 0))
                 return@post
             }
-            val invited = newSuspendedTransaction {
-                val existingTargets = Users.selectAll()
+            val existingTargets = newSuspendedTransaction {
+                Users.selectAll()
                     .where { Users.id inList targets }
                     .map { it[Users.id] }
                     .distinct()
-                var count = 0
-                existingTargets.forEach { fid ->
-                    Notifications.insert {
-                        it[recipientUserId] = fid
-                        it[actorUserId] = uid
-                        it[type] = 20
-                        it[entityRef] = "colisten_room_invite:$roomId"
-                        it[entityId] = null
-                        it[payloadJson] = null
-                        it[readAt] = null
-                        it[createdAt] = OffsetDateTime.now()
-                    }
-                    count++
-                }
-                count
             }
-            call.respond(mapOf("invited" to invited))
+            existingTargets.forEach { fid ->
+                insertNotificationAndPush(
+                    recipientId = fid,
+                    actorId = uid,
+                    type = 20,
+                    entityRef = "colisten_room_invite:$roomId",
+                    entityId = null,
+                )
+            }
+            call.respond(mapOf("invited" to existingTargets.size))
         }
     }
 }

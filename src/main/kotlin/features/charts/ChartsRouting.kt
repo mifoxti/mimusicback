@@ -4,6 +4,7 @@ import com.example.database.ListenEvents
 import com.example.database.Tracks
 import com.example.utils.coverBase64ForApiList
 import com.example.utils.currentUserId
+import com.example.utils.artistsDisplay
 import com.example.utils.primaryArtist
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -82,7 +83,7 @@ fun Application.configureChartsRouting() {
                     rank = index + 1,
                     trackId = tid.toInt(),
                     title = row[Tracks.title],
-                    artist = row[Tracks.artists].primaryArtist().ifBlank { null },
+                    artist = row[Tracks.artists].artistsDisplay().ifBlank { null },
                     playCount = count,
                     cover = coverBase64ForApiList(row[Tracks.audioStorageKey], row[Tracks.coverStorageKey]),
                     isNew = count > 0 && count <= 2,

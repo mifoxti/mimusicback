@@ -10,7 +10,8 @@ object Notifications : Table("notifications") {
     val type = integer("type")
     val entityRef = text("entity_ref").nullable()
     val entityId = long("entity_id").nullable()
-    val payloadJson = text("payload_json").nullable()
+    val payloadJson = registerColumn("payload_json", JsonbTextColumnType()).nullable()
+    val broadcastId = text("broadcast_id").nullable()
     val readAt = timestampWithTimeZone("read_at").nullable()
     val createdAt = timestampWithTimeZone("created_at").nullable()
 

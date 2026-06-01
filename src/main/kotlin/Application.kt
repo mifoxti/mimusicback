@@ -4,6 +4,7 @@ import com.example.config.fileStorageRoot
 import com.example.config.getenv
 import com.example.config.musicStorageDirectory
 import com.example.database.DatabaseFactory
+import com.example.database.ensureBootstrapAdminUser
 import com.example.database.ensureBootstrapTestInviteKey
 import com.example.database.ensureBootstrapUploaderUserId
 import com.example.database.ensureGenresSeeded
@@ -11,6 +12,10 @@ import com.example.database.ensureListenEventsTable
 import com.example.database.ensureRecommendationTables
 import com.example.database.ensureSocialGraphTables
 import com.example.database.ensureTrackLikesInsertOrder
+import com.example.database.ensureTracksModerationColumns
+import com.example.database.ensureInviteKeysAdminColumns
+import com.example.database.ensureNotificationsBroadcastColumn
+import com.example.database.ensurePushDeviceTokensTable
 import com.example.features.history.configureListeningHistoryRouting
 import com.example.colisten.configureColistenRouting
 import com.example.colisten.configureColistenWebSocket
@@ -35,6 +40,10 @@ import com.example.features.albums.configureAlbumRouting
 import com.example.features.charts.configureChartsRouting
 import com.example.features.studio.configureStudioStatsRouting
 import com.example.features.appupdate.AndroidReleaseService
+import com.example.features.admin.configureAdminRouting
+import com.example.features.admin.configureAdminOpsRouting
+import com.example.features.push.configurePushRouting
+import com.example.services.serverStartedAt
 import com.example.features.appupdate.configureAppUpdateRouting
 import com.example.features.playlists.configurePlaylistRouting
 import com.example.services.MusicScanner
@@ -54,17 +63,23 @@ fun main() {
 }
 
 fun Application.module() {
+    serverStartedAt = java.time.Instant.now()
     val musicStorageDir = musicStorageDirectory()
     val storageRoot = fileStorageRoot()
     AndroidReleaseService.refresh(this)
 
     DatabaseFactory.init()
+    ensureInviteKeysAdminColumns()
+    ensureNotificationsBroadcastColumn()
+    ensurePushDeviceTokensTable()
     val scannerUploaderId = ensureBootstrapUploaderUserId()
     ensureBootstrapTestInviteKey()
+    ensureBootstrapAdminUser()
     ensureGenresSeeded()
     ensureRecommendationTables()
     ensureListenEventsTable()
     ensureTrackLikesInsertOrder()
+    ensureTracksModerationColumns()
     ensureSocialGraphTables()
     purgeUnreferencedAvatarFiles(storageRoot)
     configureSecurity()
@@ -76,6 +91,7 @@ fun Application.module() {
     configureRegisterRouting()
     configureProfileRouting()
     configureNotificationRouting()
+    configurePushRouting()
     configureUploadRouting()
     configureGenreRouting()
     configureUserGenrePreferencesRouting()
@@ -91,6 +107,8 @@ fun Application.module() {
     configureChartsRouting()
     configureStudioStatsRouting()
     configureAppUpdateRouting()
+    configureAdminRouting()
+    configureAdminOpsRouting()
     configureLovedTracksRouting()
     configureArtistRouting()
     configureFriendRouting()

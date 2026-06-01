@@ -11,6 +11,18 @@ import java.util.concurrent.TimeUnit
 
 fun List<String>?.primaryArtist(): String = this?.firstOrNull().orEmpty()
 
+/** Все исполнители для отображения в API и клиенте (через запятую). */
+fun List<String>?.artistsDisplay(): String =
+    this?.map { it.trim() }.orEmpty().filter { it.isNotEmpty() }.distinct().joinToString(", ")
+
+fun parseArtistsField(raw: String?): List<String> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.split(',', ';')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+}
+
 fun audioFileForTrack(audioStorageKey: String?): File? {
     if (audioStorageKey.isNullOrBlank()) return null
     val candidate = File(audioStorageKey)

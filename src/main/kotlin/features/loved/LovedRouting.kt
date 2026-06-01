@@ -3,6 +3,7 @@ package com.example.features.loved
 import com.example.database.TrackLikes
 import com.example.database.Tracks
 import com.example.utils.coverBase64ForApiList
+import com.example.utils.artistsDisplay
 import com.example.utils.primaryArtist
 import io.ktor.server.application.*
 import io.ktor.server.plugins.*
@@ -28,7 +29,7 @@ fun Application.configureLovedTracksRouting() {
                         LovedTrackRemote(
                             id = it[Tracks.id].toInt(),
                             title = it[Tracks.title],
-                            artist = it[Tracks.artists].primaryArtist().ifBlank { null },
+                            artist = it[Tracks.artists].artistsDisplay().ifBlank { null },
                             duration = it[Tracks.durationMs]?.div(1000),
                             coverArt = coverBase64ForApiList(
                                 it[Tracks.audioStorageKey],

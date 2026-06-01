@@ -3,6 +3,7 @@ package com.example.features.studio
 import com.example.database.Tracks
 import com.example.services.ListenStatsService
 import com.example.utils.currentUserId
+import com.example.utils.artistsDisplay
 import com.example.utils.primaryArtist
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -79,7 +80,7 @@ fun Application.configureStudioStatsRouting() {
                 TrackStudioStatsRemote(
                     trackId = trackId.toInt(),
                     title = row[Tracks.title],
-                    artist = row[Tracks.artists].primaryArtist().ifBlank { null },
+                    artist = row[Tracks.artists].artistsDisplay().ifBlank { null },
                     totalPlays = ListenStatsService.playCountForTrack(trackId),
                     uniqueListeners = ListenStatsService.uniqueListenersForTrack(trackId),
                     playsByDay = ListenStatsService.playsByDayForTracks(listOf(trackId), days),

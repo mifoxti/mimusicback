@@ -3,6 +3,7 @@ package com.example.features.history
 import com.example.database.ListenEvents
 import com.example.database.Tracks
 import com.example.utils.currentUserId
+import com.example.utils.artistsDisplay
 import com.example.utils.primaryArtist
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -75,7 +76,7 @@ fun Application.configureListeningHistoryRouting() {
                     ListeningHistoryItemRemote(
                         trackId = tid.toInt(),
                         title = track[Tracks.title],
-                        artist = track[Tracks.artists].primaryArtist().ifBlank { null },
+                        artist = track[Tracks.artists].artistsDisplay().ifBlank { null },
                         playedAt = row[ListenEvents.startedAt]?.toString() ?: "",
                     ),
                 )

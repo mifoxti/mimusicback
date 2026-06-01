@@ -18,6 +18,8 @@ import com.example.utils.coverBase64ForApiList
 import com.example.utils.currentUserId
 import com.example.utils.deleteTrackMediaFiles
 import com.example.utils.persistEmbeddedCoverFromMp3File
+import com.example.utils.artistsDisplay
+import com.example.utils.parseArtistsField
 import com.example.utils.primaryArtist
 import com.example.utils.readTrackCoverBytes
 import java.time.OffsetDateTime
@@ -72,7 +74,7 @@ fun Application.configureTrackRouting() {
                 TrackRemote(
                     id = it[Tracks.id].toInt(),
                     title = it[Tracks.title],
-                    artist = it[Tracks.artists].primaryArtist().ifBlank { null },
+                    artist = it[Tracks.artists].artistsDisplay().ifBlank { null },
                     duration = it[Tracks.durationMs]?.div(1000),
                     cover = coverBase64ForApiList(it[Tracks.audioStorageKey], it[Tracks.coverStorageKey]),
                     genres = genreMap[it[Tracks.id]].orEmpty(),
@@ -97,7 +99,7 @@ fun Application.configureTrackRouting() {
                 TrackRemote(
                     id = row[Tracks.id].toInt(),
                     title = row[Tracks.title],
-                    artist = row[Tracks.artists].primaryArtist().ifBlank { null },
+                    artist = row[Tracks.artists].artistsDisplay().ifBlank { null },
                     duration = row[Tracks.durationMs]?.div(1000),
                     cover = coverBase64ForApiList(row[Tracks.audioStorageKey], row[Tracks.coverStorageKey]),
                     genres = genres,
@@ -186,7 +188,7 @@ fun Application.configureTrackRouting() {
                         it[Tracks.title] = title
                     }
                     if (artist != null) {
-                        it[Tracks.artists] = if (artist.isEmpty()) emptyList() else listOf(artist)
+                        it[Tracks.artists] = parseArtistsField(artist)
                     }
                 }
                 true

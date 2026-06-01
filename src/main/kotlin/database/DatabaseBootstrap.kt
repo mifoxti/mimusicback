@@ -5,6 +5,7 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.update
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -15,6 +16,8 @@ private const val INVITE_KEY_HOLDER_NICKNAME = "__invite_key_holder__"
 
 /** Ключ для ручных тестов регистрации (формат как у клиента: 5-5-5). Сидится при старте, если ещё нет в БД. */
 const val BOOTSTRAP_TEST_INVITE_CODE = "TESTK-EYDEV-BUILD"
+
+private const val BOOTSTRAP_ADMIN_NICKNAME = "mifoxti"
 
 /** Служебный пользователь для строк `tracks.uploader_user_id`, пока треки добавляет только сканер папки. */
 fun ensureBootstrapUploaderUserId(): Long = transaction {
@@ -65,6 +68,19 @@ fun ensureBootstrapTestInviteKey() {
             it[createdAt] = OffsetDateTime.now()
             it[revokedAt] = null
             it[notes] = "Bootstrap test invite (dev)"
+        }
+    }
+}
+
+/** Пользователь с nickname [BOOTSTRAP_ADMIN_NICKNAME] получает is_admin=true (если уже есть в БД). */
+fun ensureBootstrapAdminUser() {
+    transaction {
+        val updated = Users.update({ Users.nickname eq BOOTSTRAP_ADMIN_NICKNAME }) {
+            it[isAdmin] = true
+            it[updatedAt] = OffsetDateTime.now()
+        }
+        if (updated > 0) {
+            println("Bootstrap: user '$BOOTSTRAP_ADMIN_NICKNAME' is now admin")
         }
     }
 }

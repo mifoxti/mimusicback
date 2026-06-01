@@ -3,11 +3,12 @@ package com.example.features.friends
 import com.example.colisten.ColistenRoomManager
 import com.example.database.FriendRequests
 import com.example.database.Friendships
-import com.example.database.Notifications
+import com.example.services.insertNotificationAndPush
 import com.example.database.Tracks
 import com.example.database.UserNowPlaying
 import com.example.database.UserPresence
 import com.example.database.Users
+import com.example.utils.artistsDisplay
 import com.example.utils.primaryArtist
 import com.example.utils.currentUserId
 import io.ktor.http.*
@@ -32,26 +33,6 @@ private const val NOTIFICATION_FRIEND_ACCEPTED = 11
 private fun canonicalPair(a: Long, b: Long): Pair<Long, Long> =
     if (a < b) a to b else b to a
 
-private suspend fun insertNotification(
-    recipientId: Long,
-    actorId: Long?,
-    type: Int,
-    entityRef: String?,
-    entityId: Long?,
-) {
-    newSuspendedTransaction {
-        Notifications.insert {
-            it[Notifications.recipientUserId] = recipientId
-            it[Notifications.actorUserId] = actorId
-            it[Notifications.type] = type
-            it[Notifications.entityRef] = entityRef
-            it[Notifications.entityId] = entityId
-            it[Notifications.payloadJson] = null
-            it[Notifications.readAt] = null
-            it[Notifications.createdAt] = OffsetDateTime.now()
-        }
-    }
-}
 
 private suspend fun areFriends(a: Long, b: Long): Boolean {
     val (l, h) = canonicalPair(a, b)
@@ -136,7 +117,7 @@ fun Application.configureFriendRouting() {
                 return@post
             }
             insertFriendship(uid, fromId)
-            insertNotification(
+            insertNotificationAndPush(
                 recipientId = fromId,
                 actorId = uid,
                 type = NOTIFICATION_FRIEND_ACCEPTED,
@@ -237,7 +218,7 @@ fun Application.configureFriendRouting() {
                 call.respond(HttpStatusCode.Conflict, mapOf("error" to "request_exists"))
                 return@post
             }
-            insertNotification(
+            insertNotificationAndPush(
                 recipientId = toId,
                 actorId = uid,
                 type = NOTIFICATION_FRIEND_REQUEST,
@@ -311,7 +292,7 @@ fun Application.configureFriendRouting() {
                 call.respond(HttpStatusCode.Conflict, mapOf("error" to "request_exists"))
                 return@post
             }
-            insertNotification(
+            insertNotificationAndPush(
                 recipientId = toId,
                 actorId = uid,
                 type = NOTIFICATION_FRIEND_REQUEST,
@@ -364,7 +345,7 @@ fun Application.configureFriendRouting() {
                         .associate { r ->
                             r[Tracks.id] to Pair(
                                 r[Tracks.title],
-                                r[Tracks.artists].primaryArtist().ifBlank { null },
+                                r[Tracks.artists].artistsDisplay().ifBlank { null },
                             )
                         }
                 }

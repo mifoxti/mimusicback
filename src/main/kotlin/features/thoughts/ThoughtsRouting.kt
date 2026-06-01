@@ -8,6 +8,7 @@ import com.example.database.Thoughts
 import com.example.database.Tracks
 import com.example.database.Users
 import com.example.utils.currentUserId
+import com.example.utils.artistsDisplay
 import com.example.utils.primaryArtist
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -138,7 +139,7 @@ private suspend fun mapThoughtRows(
                 .associate {
                     it[Tracks.id] to Pair(
                         it[Tracks.title],
-                        it[Tracks.artists].primaryArtist().ifBlank { null },
+                        it[Tracks.artists].artistsDisplay().ifBlank { null },
                     )
                 }
         }

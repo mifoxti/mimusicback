@@ -12,6 +12,7 @@ import com.example.features.playlists.PlaylistListItemRemote
 import com.example.features.tracks.TrackRemote
 import com.example.services.TrackGenreService
 import com.example.utils.coverBase64ForApiList
+import com.example.utils.artistsDisplay
 import com.example.utils.primaryArtist
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -79,7 +80,7 @@ fun Application.configureUserProfileRouting() {
                         .associate {
                             it[Tracks.id] to Pair(
                                 it[Tracks.title],
-                                it[Tracks.artists].primaryArtist().ifBlank { null },
+                                it[Tracks.artists].artistsDisplay().ifBlank { null },
                             )
                         }
                 }
@@ -134,7 +135,7 @@ fun Application.configureUserProfileRouting() {
                         NowPlayingRemote(
                             trackId = tid.toInt(),
                             title = tr[Tracks.title],
-                            artist = tr[Tracks.artists].primaryArtist().ifBlank { null },
+                            artist = tr[Tracks.artists].artistsDisplay().ifBlank { null },
                         )
                     }
                 }
@@ -157,7 +158,7 @@ fun Application.configureUserProfileRouting() {
                 TrackRemote(
                     id = it[Tracks.id].toInt(),
                     title = it[Tracks.title],
-                    artist = it[Tracks.artists].primaryArtist().ifBlank { null },
+                    artist = it[Tracks.artists].artistsDisplay().ifBlank { null },
                     duration = it[Tracks.durationMs]?.div(1000),
                     cover = coverBase64ForApiList(it[Tracks.audioStorageKey], it[Tracks.coverStorageKey]),
                     genres = genreMap[it[Tracks.id]].orEmpty(),

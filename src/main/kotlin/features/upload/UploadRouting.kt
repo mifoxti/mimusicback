@@ -13,6 +13,7 @@ import com.example.utils.currentUserId
 import com.example.utils.deleteLegacyAvatarFilesForUser
 import com.example.utils.extractEmbeddedCoverPngBytes
 import com.example.utils.looksLikeSupportedAudioUpload
+import com.example.utils.parseArtistsField
 import com.example.utils.persistTrackCoverPng
 import com.example.utils.readAtMostBytesStrict
 import io.ktor.http.*
@@ -69,31 +70,6 @@ private fun sha256File(file: File): String {
         }
     }
     return digest.digest().joinToString("") { "%02x".format(it) }
-}
-
-private suspend fun ApplicationCall.receivePngFromMultipartOrRespond(maxBytes: Int): ByteArray? {
-    val r = receiveMultipartSingleFile(maxBytes)
-    if (r.tooLargeMessage != null) {
-        respond(HttpStatusCode.PayloadTooLarge, r.tooLargeMessage)
-        return null
-    }
-    val bytes = r.bytes ?: run {
-        respond(HttpStatusCode.BadRequest, "Expected multipart part \"file\"")
-        return null
-    }
-    if (!r.contentType.isAllowedImage()) {
-        respond(
-            HttpStatusCode.UnsupportedMediaType,
-            "Ожидается изображение (jpeg/png/gif/webp)",
-        )
-        return null
-    }
-    return try {
-        SafeImage.rasterToLosslessPngBytes(bytes, maxBytes)
-    } catch (e: Exception) {
-        respond(HttpStatusCode.BadRequest, e.message ?: "Некорректное изображение")
-        null
-    }
 }
 
 fun Application.configureUploadRouting() {
@@ -245,7 +221,7 @@ fun Application.configureUploadRouting() {
             val artistFromUser = artistOverride?.trim()?.takeIf { it.isNotEmpty() }
             val artistFromTag = probeIn.artist ?: probeOut.artist
             val artist = artistFromUser ?: artistFromTag
-            val artistsList = if (artist.isNullOrBlank()) emptyList() else listOf(artist)
+            val artistsList = parseArtistsField(artist)
             val durationSec = probeOut.durationSec ?: probeIn.durationSec ?: 0.0
             val durationMs = (durationSec * 1000.0).toLong().coerceAtLeast(0L).toInt()
             val relativeKey = "uploads/$uid/$outName"
