@@ -8,6 +8,7 @@ import io.ktor.server.application.*
 import io.ktor.server.plugins.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
@@ -19,16 +20,22 @@ fun Application.configureLovedTracksRouting() {
                 ?: throw BadRequestException("Invalid user ID")
 
             val lovedTracks = newSuspendedTransaction {
-                (TrackLikes innerJoin Tracks).selectAll().where {
-                    TrackLikes.userId eq userId
-                }.map {
-                    LovedTrackRemote(
-                        id = it[Tracks.id].toInt(),
-                        title = it[Tracks.title],
-                        artist = it[Tracks.artists].primaryArtist().ifBlank { null },
-                        coverArt = coverBase64ForApiList(it[Tracks.audioStorageKey], it[Tracks.coverStorageKey]),
-                    )
-                }
+                (TrackLikes innerJoin Tracks)
+                    .selectAll()
+                    .where { TrackLikes.userId eq userId }
+                    .orderBy(TrackLikes.id to SortOrder.DESC)
+                    .map {
+                        LovedTrackRemote(
+                            id = it[Tracks.id].toInt(),
+                            title = it[Tracks.title],
+                            artist = it[Tracks.artists].primaryArtist().ifBlank { null },
+                            duration = it[Tracks.durationMs]?.div(1000),
+                            coverArt = coverBase64ForApiList(
+                                it[Tracks.audioStorageKey],
+                                it[Tracks.coverStorageKey],
+                            ),
+                        )
+                    }
             }
 
             call.respond(lovedTracks)

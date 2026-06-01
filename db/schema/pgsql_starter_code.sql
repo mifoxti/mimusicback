@@ -235,6 +235,7 @@ COMMENT ON TABLE public.user_now_playing
 
 CREATE TABLE IF NOT EXISTS public.track_likes
 (
+    id bigserial,
     user_id bigint NOT NULL,
     track_id bigint NOT NULL,
     PRIMARY KEY (user_id, track_id)

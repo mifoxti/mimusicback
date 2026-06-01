@@ -10,6 +10,7 @@ import com.example.database.ensureGenresSeeded
 import com.example.database.ensureListenEventsTable
 import com.example.database.ensureRecommendationTables
 import com.example.database.ensureSocialGraphTables
+import com.example.database.ensureTrackLikesInsertOrder
 import com.example.features.history.configureListeningHistoryRouting
 import com.example.colisten.configureColistenRouting
 import com.example.colisten.configureColistenWebSocket
@@ -63,6 +64,7 @@ fun Application.module() {
     ensureGenresSeeded()
     ensureRecommendationTables()
     ensureListenEventsTable()
+    ensureTrackLikesInsertOrder()
     ensureSocialGraphTables()
     purgeUnreferencedAvatarFiles(storageRoot)
     configureSecurity()
