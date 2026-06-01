@@ -37,6 +37,10 @@ out/
 
 .env
 
+# Firebase service account (никогда в git)
+secrets/
+**/firebase-service-account*.json
+
 ### User uploads (layout kept via .gitkeep; do not commit binaries) ###
 music_storage/*
 !music_storage/.gitkeep

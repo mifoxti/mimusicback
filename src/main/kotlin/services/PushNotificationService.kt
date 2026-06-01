@@ -18,9 +18,6 @@ import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
 import org.slf4j.LoggerFactory
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.OffsetDateTime
 
 private val log = LoggerFactory.getLogger("PushNotifications")
@@ -87,7 +84,7 @@ fun sendPushForStoredNotification(
     notificationId: Long?,
     payloadJson: String?,
 ) {
-    val serverKey = getenv("FCM_SERVER_KEY") ?: return
+    if (!FcmPushClient.isConfigured()) return
     val tokens = tokensForUser(recipientUserId)
     if (tokens.isEmpty()) return
 
@@ -146,9 +143,8 @@ fun sendPushForStoredNotification(
 
     tokens.forEach { token ->
         try {
-            sendFcmLegacy(
-                serverKey = serverKey,
-                token = token,
+            FcmPushClient.send(
+                deviceToken = token,
                 title = title,
                 body = body,
                 imageUrl = imageUrl,
@@ -167,42 +163,6 @@ private data class PushContent(
     val pushType: String,
     val extraData: Map<String, String>,
 )
-
-private fun sendFcmLegacy(
-    serverKey: String,
-    token: String,
-    title: String,
-    body: String,
-    imageUrl: String?,
-    data: JsonObject,
-) {
-    val notification = buildJsonObject {
-        put("title", title)
-        put("body", body)
-        imageUrl?.let { put("image", it) }
-    }
-    val root = buildJsonObject {
-        put("to", token)
-        put("priority", "high")
-        put("notification", notification)
-        put("data", data)
-    }
-    val payload = pushJson.encodeToString(JsonObject.serializer(), root)
-
-    val conn = URL("https://fcm.googleapis.com/fcm/send").openConnection() as HttpURLConnection
-    conn.requestMethod = "POST"
-    conn.doOutput = true
-    conn.connectTimeout = 15_000
-    conn.readTimeout = 15_000
-    conn.setRequestProperty("Authorization", "key=$serverKey")
-    conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
-    val code = conn.responseCode
-    if (code !in 200..299) {
-        val err = conn.errorStream?.bufferedReader()?.readText().orEmpty()
-        throw IllegalStateException("FCM HTTP $code: ${err.take(300)}")
-    }
-}
 
 suspend fun sendPushForStoredNotificationAsync(
     recipientUserId: Long,

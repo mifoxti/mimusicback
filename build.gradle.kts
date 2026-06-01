@@ -50,6 +50,9 @@ dependencies {
     // MP3
     implementation("com.mpatric:mp3agic:0.9.1")
 
+    // FCM HTTP v1 (service account)
+    implementation("com.google.auth:google-auth-library-oauth2-http:1.30.1")
+
     // Тесты
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.kotlin.test.junit)

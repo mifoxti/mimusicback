@@ -3,32 +3,50 @@
 ## Backend (.env)
 
 ```env
-# Ключ Firebase Cloud Messaging (Legacy) — Project settings → Cloud Messaging → Server key
-FCM_SERVER_KEY=AAAA...
+# Service account JSON из Firebase Console → Project settings → Service accounts → Generate new private key
+FCM_SERVICE_ACCOUNT_FILE=secrets/firebase-service-account.json
 
 # Публичный URL API (для картинок в push и рассылках)
-PUBLIC_BASE_URL=https://your-domain.example:8080
+PUBLIC_BASE_URL=https://api.mifoxti.ru
+```
+
+Файл `secrets/firebase-service-account.json` **не коммитить** — только на ПК и VPS (`chmod 600`).
+
+Устаревший вариант (если есть Legacy Server key):
+
+```env
+FCM_SERVER_KEY=AAAA...
 ```
 
 После изменения `.env` перезапустите Ktor.
 
+На VPS скопируйте JSON, например:
+
+```bash
+scp secrets/firebase-service-account.json user@server:/opt/mimusic/mimusicback-master/secrets/
+```
+
 ## Flutter (Android / iOS)
 
-1. Создайте проект в [Firebase Console](https://console.firebase.google.com/).
-2. Добавьте Android-приложение с package `com.example.mimusic`.
-3. Скачайте `google-services.json` → `MiMusic/android/app/google-services.json`.
-4. Для iOS: `GoogleService-Info.plist` в `MiMusic/ios/Runner/`.
-5. Пересоберите приложение: `flutter run`.
+Файлы уже в репозитории:
 
-При входе в аккаунт токен регистрируется на `POST /push/register`.
+- `MiMusic/android/app/google-services.json`
+- `MiMusic/ios/Runner/GoogleService-Info.plist`
+
+Пересоберите приложение. При входе токен регистрируется на `POST /push/register`.
+
+**iOS:** в Firebase → Cloud Messaging → Apple загрузите APNs key (.p8), иначе push на iPhone не придёт.
 
 ## Проверка
 
 1. Войти на двух устройствах под разными пользователями.
-2. С хоста отправить приглашение в colisten — гостю должно прийти уведомление в шторку **даже при закрытом приложении**.
-3. В логах сервера не должно быть ошибок `FCM HTTP`.
+2. С хоста отправить приглашение в colisten — гостю уведомление в шторку **при закрытом приложении**.
+3. В логах сервера нет `FCM v1 HTTP 4xx`.
 
-## Картинки в шторке
+## Сборка релиза
 
-- Admin-рассылка: загружайте фото в админке; в push уходит абсолютный URL (`PUBLIC_BASE_URL` + `/notifications/images/...`).
-- Заявки в друзья / colisten: аватар актора (`/users/{id}/avatar`).
+```bash
+flutter build apk --dart-define=API_BASE_URL=https://api.mifoxti.ru
+```
+
+Remote Config **не нужен**.

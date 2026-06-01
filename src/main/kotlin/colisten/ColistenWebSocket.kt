@@ -144,10 +144,17 @@ fun Application.configureColistenWebSocket() {
                     }
                 }
             } finally {
-                val afterLeave = ColistenRoomManager.leaveRoom(roomId, userId)
-                println("[colisten] WS leave room=$roomId user=$userId remaining=${afterLeave?.participantIds}")
-                if (afterLeave != null) {
-                    broadcast(roomId, afterLeave)
+                val stateBeforeLeave = ColistenRoomManager.getState(roomId)
+                val isOwner = stateBeforeLeave?.ownerId == userId
+                if (isOwner) {
+                    ColistenRoomManager.dismissRoomAsOwner(roomId)
+                    println("[colisten] WS owner left, room dismissed room=$roomId user=$userId")
+                } else {
+                    val afterLeave = ColistenRoomManager.leaveRoom(roomId, userId)
+                    println("[colisten] WS leave room=$roomId user=$userId remaining=${afterLeave?.participantIds}")
+                    if (afterLeave != null) {
+                        broadcast(roomId, afterLeave)
+                    }
                 }
             }
         }

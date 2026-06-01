@@ -199,6 +199,27 @@ object ColistenRoomManager {
         }
     }
 
+    /** Хост завершил комнату: уведомить гостей и удалить комнату с сервера. */
+    suspend fun dismissRoomAsOwner(roomId: String) {
+        val participantIds = lock.withLock {
+            val st = roomState[roomId] ?: return
+            val ids = (rooms[roomId]?.map { it.userId } ?: emptyList()).toMutableSet()
+            ids.add(st.ownerId)
+            ids.toList()
+        }
+        val payload = """{"type":"room_closed","roomId":"$roomId"}"""
+        broadcast(roomId, payload)
+        lock.withLock {
+            removeRoomLocked(roomId)
+        }
+        lock.withLock {
+            participantIds.forEach { uid ->
+                if (userActiveRoom[uid] == roomId) userActiveRoom.remove(uid)
+            }
+        }
+        println("[colisten] room dismissed by owner room=$roomId participants=${participantIds.size}")
+    }
+
     fun leaveRoom(roomId: String, userId: Int): RoomState? {
         var out: RoomState? = null
         lock.withLock {

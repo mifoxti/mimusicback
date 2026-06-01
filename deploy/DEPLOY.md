@@ -44,7 +44,7 @@ cd /opt/mimusic/mimusicback-master
 java -jar build/libs/mimusicback-master-0.0.1-all.jar
 ```
 
-Или systemd + nginx proxy на `https://api.ваш-домен.ru` → `127.0.0.1:8080`.
+Или systemd + nginx proxy на `https://api.mifoxti.ru` → `127.0.0.1:8080`.
 
 Установить на сервере: **Java 20+**, **PostgreSQL**, **ffmpeg** (`apt install ffmpeg`).
 
@@ -55,7 +55,7 @@ java -jar build/libs/mimusicback-master-0.0.1-all.jar
 Открой в браузере:
 
 ```text
-https://api.ваш-домен.ru/admin/
+https://api.mifoxti.ru/admin/
 ```
 
 Пароль = значение `ADMIN_PANEL_PASSWORD` из `.env`.
