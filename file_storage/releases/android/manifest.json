@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.0",
-  "versionCode": 1,
+  "versionName": "1.0.1",
+  "versionCode": 3,
   "apkFileName": "latest.apk",
-  "releaseNotes": "",
-  "mandatory": false,
+  "releaseNotes": "Подкручены дизлайки, изменена система сортировки в любимых.",
+  "mandatory": true,
   "minVersionCode": null
 }
