@@ -10,6 +10,7 @@ import com.example.database.Users
 import com.example.services.AudioTranscodeService
 import com.example.services.TrackGenreService
 import com.example.utils.currentUserId
+import com.example.utils.deleteLegacyAvatarFilesForUser
 import com.example.utils.extractEmbeddedCoverPngBytes
 import com.example.utils.looksLikeSupportedAudioUpload
 import com.example.utils.persistTrackCoverPng
@@ -327,6 +328,7 @@ fun Application.configureUploadRouting() {
             if (!oldKey.isNullOrBlank() && oldKey != relativeKey) {
                 File(storageRoot, oldKey).takeIf { it.isFile }?.delete()
             }
+            deleteLegacyAvatarFilesForUser(storageRoot, uid, dest)
 
             newSuspendedTransaction {
                 Users.update({ Users.id eq uid }) {

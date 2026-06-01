@@ -1,7 +1,7 @@
 package com.example
 
-import com.example.config.getenv
 import com.example.config.fileStorageRoot
+import com.example.config.getenv
 import com.example.config.musicStorageDirectory
 import com.example.database.DatabaseFactory
 import com.example.database.ensureBootstrapTestInviteKey
@@ -37,6 +37,7 @@ import com.example.features.appupdate.AndroidReleaseService
 import com.example.features.appupdate.configureAppUpdateRouting
 import com.example.features.playlists.configurePlaylistRouting
 import com.example.services.MusicScanner
+import com.example.utils.purgeUnreferencedAvatarFiles
 import io.ktor.server.application.*
 import io.ktor.server.cio.*
 import io.ktor.server.engine.*
@@ -53,7 +54,7 @@ fun main() {
 
 fun Application.module() {
     val musicStorageDir = musicStorageDirectory()
-    fileStorageRoot()
+    val storageRoot = fileStorageRoot()
     AndroidReleaseService.refresh(this)
 
     DatabaseFactory.init()
@@ -63,6 +64,7 @@ fun Application.module() {
     ensureRecommendationTables()
     ensureListenEventsTable()
     ensureSocialGraphTables()
+    purgeUnreferencedAvatarFiles(storageRoot)
     configureSecurity()
     configureHTTP()
     configureSerialization()
