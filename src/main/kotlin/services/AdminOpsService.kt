@@ -52,16 +52,51 @@ fun writeAndroidManifestText(content: String, application: Application) {
     AndroidReleaseService.refresh(application)
 }
 
-fun saveAndroidApk(bytes: ByteArray, fileName: String?, application: Application): String {
-    val manifest = AndroidReleaseService.snapshot()?.manifest
-    val name = fileName?.trim()?.takeIf { it.isNotEmpty() }
-        ?: manifest?.apkFileName
+/** Безопасное имя APK для диска (без путей и `..`). */
+fun sanitizeApkFileName(raw: String?): String {
+    val base = raw
+        ?.trim()
+        ?.substringAfterLast('/')
+        ?.substringAfterLast('\\')
+        ?.trim()
+        .orEmpty()
+    val manifestName = AndroidReleaseService.snapshot()?.manifest?.apkFileName?.trim()
+    val name = base.takeIf { it.isNotEmpty() }
+        ?: manifestName?.takeIf { it.isNotEmpty() }
         ?: "latest.apk"
-    val dest = File(androidReleasesDirectory(), name)
-    dest.parentFile?.mkdirs()
-    dest.writeBytes(bytes)
-    AndroidReleaseService.refresh(application)
+    if (name.contains("..") || name.contains('/') || name.contains('\\')) {
+        throw IllegalArgumentException("Недопустимое имя файла")
+    }
+    if (!name.endsWith(".apk", ignoreCase = true)) {
+        throw IllegalArgumentException("Нужен файл с расширением .apk")
+    }
+    if (!name.matches(Regex("^[A-Za-z0-9._-]+\\.apk$", RegexOption.IGNORE_CASE))) {
+        throw IllegalArgumentException("Имя APK: только латиница, цифры, точка, дефис, подчёркивание")
+    }
     return name
+}
+
+/** После записи во временный файл — переименовать в финальный и обновить OTA-кэш. */
+fun finalizeAndroidApkUpload(tempFile: File, apkFileName: String, application: Application): Pair<String, Long> {
+    val name = sanitizeApkFileName(apkFileName)
+    val destDir = androidReleasesDirectory()
+    destDir.mkdirs()
+    val dest = File(destDir, name)
+    if (!tempFile.isFile || tempFile.length() <= 0L) {
+        throw IllegalArgumentException("Пустой или отсутствующий загруженный файл")
+    }
+    if (dest.absolutePath != tempFile.absolutePath) {
+        dest.parentFile?.mkdirs()
+        if (dest.exists() && !dest.delete()) {
+            throw IllegalStateException("Не удалось заменить существующий APK (файл занят?)")
+        }
+        if (!tempFile.renameTo(dest)) {
+            tempFile.copyTo(dest, overwrite = true)
+            tempFile.delete()
+        }
+    }
+    AndroidReleaseService.refresh(application)
+    return name to dest.length()
 }
 
 data class AdminServerStatus(

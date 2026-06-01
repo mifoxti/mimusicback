@@ -7,6 +7,9 @@ import io.ktor.http.content.*
 import io.ktor.server.application.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
+import io.ktor.util.cio.writeChannel
+import io.ktor.utils.io.copyAndClose
+import java.io.File
 
 private val allowedImageContentTypes = setOf(
     ContentType.Image.JPEG,
@@ -46,6 +49,50 @@ suspend fun ApplicationCall.receiveMultipartSingleFile(maxBytes: Int): Multipart
         part.dispose()
     }
     return MultipartSingleFileRead(fileBytes, contentType, uploadTooLargeMessage)
+}
+
+data class MultipartFileToDiskRead(
+    val bytesWritten: Long,
+    val contentType: ContentType?,
+    val tooLargeMessage: String?,
+)
+
+/** Одна file-часть → [dest] через ByteReadChannel (Ktor 3), без загрузки всего APK в RAM. */
+suspend fun ApplicationCall.receiveMultipartSingleFileToDisk(
+    maxBytes: Int,
+    dest: File,
+): MultipartFileToDiskRead {
+    var bytesWritten = 0L
+    var contentType: ContentType? = null
+    var uploadTooLargeMessage: String? = null
+    var wrote = false
+    val maxBytesLong = maxBytes.toLong()
+    receiveMultipart(formFieldLimit = maxBytesLong + 1L).forEachPart { part ->
+        if (part is PartData.FileItem && (part.name == "file" || !wrote)) {
+            contentType = part.contentType
+            try {
+                dest.parentFile?.mkdirs()
+                if (dest.exists()) dest.delete()
+                part.provider().copyAndClose(dest.writeChannel())
+                bytesWritten = dest.length()
+                wrote = true
+                if (bytesWritten > maxBytesLong) {
+                    dest.delete()
+                    bytesWritten = 0
+                    uploadTooLargeMessage =
+                        "Файл больше допустимого размера ($maxBytes байт)"
+                }
+            } catch (e: Exception) {
+                dest.delete()
+                uploadTooLargeMessage = e.message ?: "Ошибка приёма файла"
+            } finally {
+                part.dispose()
+            }
+        } else {
+            part.dispose()
+        }
+    }
+    return MultipartFileToDiskRead(bytesWritten, contentType, uploadTooLargeMessage)
 }
 
 suspend fun ApplicationCall.receivePngFromMultipartOrRespond(maxBytes: Int): ByteArray? {

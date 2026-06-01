@@ -174,6 +174,22 @@
       font-family: ui-monospace, monospace;
       font-size: 0.8rem;
     }
+    .apk-progress { margin-top: 12px; }
+    .apk-progress.hidden { display: none; }
+    .apk-progress-track {
+      height: 10px;
+      background: #2a2228;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .apk-progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #7c4dff, #ce93d8);
+      transition: width 0.12s ease-out;
+    }
+    .apk-progress-label { margin: 8px 0 0; font-size: 0.85rem; color: var(--muted); }
   </style>
 </head>
 <body>
@@ -250,9 +266,15 @@
         </div>
         <div class="ops-card">
           <h3>Загрузка APK</h3>
-          <p class="hint">Имя файла из manifest (apkFileName), обычно latest.apk</p>
+          <p class="hint">Имя файла из manifest (apkFileName), обычно latest.apk. Файл ~90MB: загрузка 2–5 мин; надёжнее SFTP в file_storage/releases/android/. На VPS в .env: UPLOAD_MAX_BYTES=104857600</p>
           <div class="file-row"><input type="file" id="opsApkFile" accept=".apk,application/vnd.android.package-archive" /></div>
           <button type="button" id="opsApkUpload">Загрузить APK</button>
+          <div id="opsApkProgressWrap" class="apk-progress hidden" aria-live="polite">
+            <div class="apk-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="opsApkProgressTrack">
+              <div id="opsApkProgressBar" class="apk-progress-bar"></div>
+            </div>
+            <p id="opsApkProgressLabel" class="apk-progress-label"></p>
+          </div>
         </div>
         <div class="ops-card">
           <h3>.env</h3>
@@ -879,17 +901,107 @@
       statusEl.textContent = '.env сохранён — перезапустите Ktor';
     };
 
+    function formatUploadBytes(n) {
+      if (n >= 1048576) return (n / 1048576).toFixed(1) + ' МБ';
+      if (n >= 1024) return Math.round(n / 1024) + ' КБ';
+      return n + ' Б';
+    }
+
+    function setApkUploadProgress(loaded, total, phase) {
+      const wrap = document.getElementById('opsApkProgressWrap');
+      const bar = document.getElementById('opsApkProgressBar');
+      const label = document.getElementById('opsApkProgressLabel');
+      const track = document.getElementById('opsApkProgressTrack');
+      wrap.classList.remove('hidden');
+      if (phase === 'server') {
+        bar.style.width = '100%';
+        track.setAttribute('aria-valuenow', '100');
+        label.textContent = 'Сервер сохраняет файл и считает SHA-256…';
+        return;
+      }
+      if (total > 0) {
+        const pct = Math.min(100, Math.round((loaded / total) * 100));
+        bar.style.width = pct + '%';
+        track.setAttribute('aria-valuenow', String(pct));
+        label.textContent =
+          `${formatUploadBytes(loaded)} / ${formatUploadBytes(total)} (${pct}%)`;
+      } else {
+        bar.style.width = '0%';
+        track.setAttribute('aria-valuenow', '0');
+        label.textContent = `${formatUploadBytes(loaded)} отправлено…`;
+      }
+    }
+
+    function resetApkUploadProgress() {
+      document.getElementById('opsApkProgressWrap').classList.add('hidden');
+      document.getElementById('opsApkProgressBar').style.width = '0%';
+      document.getElementById('opsApkProgressTrack').setAttribute('aria-valuenow', '0');
+      document.getElementById('opsApkProgressLabel').textContent = '';
+    }
+
+    function uploadApkWithProgress(file) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const fd = new FormData();
+        fd.append('file', file);
+        const url =
+          '/admin/api/ops/apk?fileName=' + encodeURIComponent(file.name);
+        xhr.open('POST', url);
+        xhr.setRequestHeader('X-Admin-Key', adminKey);
+        xhr.upload.onprogress = (e) => {
+          setApkUploadProgress(e.loaded, e.lengthComputable ? e.total : 0);
+        };
+        xhr.upload.onload = () => setApkUploadProgress(file.size, file.size, 'server');
+        xhr.onload = () => {
+          if (xhr.status === 401) {
+            logout();
+            reject(new Error('Сессия истекла — войдите снова'));
+            return;
+          }
+          let data = {};
+          const text = xhr.responseText || '';
+          if (text.trim()) {
+            try {
+              data = JSON.parse(text);
+            } catch {
+              reject(new Error(text.slice(0, 200) || 'Некорректный ответ сервера'));
+              return;
+            }
+          }
+          if (xhr.status < 200 || xhr.status >= 300) {
+            const err = data.error || data.message || text.slice(0, 300) || ('HTTP ' + xhr.status);
+            reject(new Error(err));
+            return;
+          }
+          resolve(data);
+        };
+        xhr.onerror = () => reject(new Error('Ошибка сети при загрузке APK'));
+        xhr.onabort = () => reject(new Error('Загрузка отменена'));
+        xhr.send(fd);
+      });
+    }
+
     document.getElementById('opsApkUpload').onclick = async () => {
       const file = document.getElementById('opsApkFile').files[0];
-      if (!file) { statusEl.textContent = 'Выберите APK'; return; }
+      const btn = document.getElementById('opsApkUpload');
+      if (!file) {
+        statusEl.textContent = 'Выберите APK';
+        return;
+      }
+      btn.disabled = true;
       statusEl.textContent = 'Загрузка APK…';
-      const fd = new FormData();
-      fd.append('file', file);
-      const res = await api('/ops/apk?fileName=' + encodeURIComponent(file.name), { method: 'POST', body: fd });
-      const data = await parseJsonResponse(res);
-      if (!res.ok) throw new Error(data.error || 'Ошибка');
-      statusEl.textContent = `APK загружен: ${data.fileName} (${data.sizeBytes} байт)`;
-      loadServerOps();
+      setApkUploadProgress(0, file.size);
+      try {
+        const data = await uploadApkWithProgress(file);
+        statusEl.textContent =
+          `APK загружен: ${data.fileName} (${formatUploadBytes(data.sizeBytes)})`;
+        loadServerOps();
+      } catch (e) {
+        statusEl.textContent = e.message || 'Ошибка загрузки';
+      } finally {
+        btn.disabled = false;
+        resetApkUploadProgress();
+      }
     };
 
     if (adminKey) {
