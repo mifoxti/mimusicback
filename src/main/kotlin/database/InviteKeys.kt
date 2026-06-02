@@ -10,6 +10,8 @@ object InviteKeys : Table("invite_keys") {
     val issuedByUserId = long("issued_by_user_id").references(Users.id).nullable()
     val createdAt = timestampWithTimeZone("created_at").nullable()
     val revokedAt = timestampWithTimeZone("revoked_at").nullable()
+    val redeemedAt = timestampWithTimeZone("redeemed_at").nullable()
+    val redeemedByUserId = long("redeemed_by_user_id").references(Users.id).nullable()
     val notes = text("notes").nullable()
 
     override val primaryKey = PrimaryKey(id)

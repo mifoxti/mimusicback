@@ -3,6 +3,7 @@ package com.example.features.register
 import com.example.database.AuthSessions
 import com.example.database.Users
 import com.example.utils.isInviteCodeAccepted
+import com.example.utils.redeemInviteKeyAfterRegister
 import com.example.utils.isValidEmail
 import com.example.utils.sha256Hex
 import io.ktor.http.*
@@ -98,6 +99,8 @@ fun Application.configureRegisterRouting() {
                         it[AuthSessions.deviceLabel] = null
                     }
                 }
+
+                redeemInviteKeyAfterRegister(receive.inviteCode, userId)
 
                 call.respond(
                     RegisterResponseRemote(

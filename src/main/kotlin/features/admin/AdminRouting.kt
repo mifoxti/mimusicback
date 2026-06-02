@@ -24,6 +24,12 @@ import com.example.services.adminReplaceTrackAudio
 
 import com.example.services.adminReplaceTrackCover
 
+import com.example.services.AdminCreateTrackResult
+
+import com.example.services.adminCreateTrackForUser
+import com.example.services.adminProbeAudioCoverBase64
+import com.example.services.adminProbeAudioMetadata
+
 import com.example.services.adminSearchUsers
 
 import com.example.services.AdminNotificationAttachment
@@ -56,6 +62,7 @@ import com.example.utils.deleteTrackMediaFiles
 
 import com.example.utils.artistsDisplay
 import com.example.utils.primaryArtist
+import com.example.utils.readAtMostBytesStrict
 
 import com.example.utils.requireAdmin
 
@@ -74,6 +81,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 import io.ktor.http.*
+
+import io.ktor.http.content.*
 
 import io.ktor.server.application.*
 
@@ -262,6 +271,122 @@ fun Application.configureAdminRouting() {
             }
 
 
+
+            post("/tracks/probe") {
+                if (!call.requireAdmin()) return@post
+                val maxBytes = uploadMaxBytesForAdmin()
+                val multipart = call.receiveMultipart()
+                var audioBytes: ByteArray? = null
+                var tooLarge: String? = null
+                multipart.forEachPart { part ->
+                    when (part) {
+                        is PartData.FileItem -> {
+                            if (part.name == "file" || part.name == "audio" || audioBytes == null) {
+                                val stream = part.streamProvider()
+                                audioBytes = try {
+                                    stream.use { it.readAtMostBytesStrict(maxBytes) }
+                                } catch (e: IllegalArgumentException) {
+                                    tooLarge = e.message ?: "File too large"
+                                    null
+                                }
+                            }
+                        }
+                        else -> Unit
+                    }
+                    part.dispose()
+                }
+                if (tooLarge != null) {
+                    call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to tooLarge))
+                    return@post
+                }
+                val bytes = audioBytes ?: run {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Expected audio file"))
+                    return@post
+                }
+                val meta = adminProbeAudioMetadata(bytes, maxBytes)
+                if (meta == null) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Не удалось прочитать метаданные"))
+                    return@post
+                }
+                val (title, artist) = meta
+                val coverB64 = adminProbeAudioCoverBase64(bytes, maxBytes)
+                call.respond(
+                    AdminTrackProbeRemote(
+                        title = title,
+                        artist = artist,
+                        coverBase64 = coverB64,
+                    ),
+                )
+            }
+
+            post("/tracks/upload") {
+                if (!call.requireAdmin()) return@post
+                val maxBytes = uploadMaxBytesForAdmin()
+                val multipart = call.receiveMultipart()
+                var audioBytes: ByteArray? = null
+                var uploaderUserId: Long? = null
+                var title: String? = null
+                var artist: String? = null
+                var tooLarge: String? = null
+                multipart.forEachPart { part ->
+                    when (part) {
+                        is PartData.FileItem -> {
+                            if (part.name == "file" || part.name == "audio" || audioBytes == null) {
+                                val stream = part.streamProvider()
+                                audioBytes = try {
+                                    stream.use { it.readAtMostBytesStrict(maxBytes) }
+                                } catch (e: IllegalArgumentException) {
+                                    tooLarge = e.message ?: "File too large"
+                                    null
+                                }
+                            }
+                        }
+                        is PartData.FormItem -> {
+                            when (part.name) {
+                                "uploaderUserId" -> uploaderUserId = part.value.trim().toLongOrNull()
+                                "title" -> title = part.value.takeIf { it.isNotBlank() }
+                                "artist" -> artist = part.value.takeIf { it.isNotBlank() }
+                            }
+                        }
+                        else -> Unit
+                    }
+                    part.dispose()
+                }
+                if (tooLarge != null) {
+                    call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to tooLarge))
+                    return@post
+                }
+                val uid = uploaderUserId ?: run {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "uploaderUserId required"))
+                    return@post
+                }
+                val bytes = audioBytes ?: run {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Expected audio file"))
+                    return@post
+                }
+                when (val outcome = adminCreateTrackForUser(uid, bytes, maxBytes, title, artist)) {
+                    AdminCreateTrackResult.UploaderMissing ->
+                        call.respond(HttpStatusCode.NotFound, mapOf("error" to "User not found"))
+                    is AdminCreateTrackResult.Invalid ->
+                        call.respond(HttpStatusCode.BadRequest, mapOf("error" to outcome.message))
+                    is AdminCreateTrackResult.Ok -> {
+                        val row = newSuspendedTransaction {
+                            Tracks.selectAll().where { Tracks.id eq outcome.trackId }.singleOrNull()
+                        }
+                        val title = row?.get(Tracks.title).orEmpty()
+                        val artist = row?.get(Tracks.artists).artistsDisplay().ifBlank { null }
+                        call.respond(
+                            AdminTrackUploadRemote(
+                                trackId = outcome.trackId.toInt(),
+                                status = "ok",
+                                title = title,
+                                artist = artist,
+                                coverUrl = "/tracks/${outcome.trackId}/cover",
+                            ),
+                        )
+                    }
+                }
+            }
 
             patch("/tracks/{id}") {
 
@@ -858,6 +983,12 @@ fun Application.configureAdminRouting() {
                         createdAt = k.createdAt,
 
                         revokedAt = k.revokedAt,
+
+                        redeemedAt = k.redeemedAt,
+
+                        redeemedByUserId = k.redeemedByUserId,
+
+                        redeemedByNickname = k.redeemedByNickname,
 
                         notes = k.notes,
 

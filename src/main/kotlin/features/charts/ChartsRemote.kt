@@ -9,6 +9,7 @@ data class ChartTrackRemote(
     val title: String,
     val artist: String?,
     val playCount: Int,
+    val playCountToday: Int = 0,
     val cover: String? = null,
     val isNew: Boolean = false,
 )

@@ -260,6 +260,12 @@ data class AdminInviteKeyRowRemote(
 
     val revokedAt: String?,
 
+    val redeemedAt: String? = null,
+
+    val redeemedByUserId: Long? = null,
+
+    val redeemedByNickname: String? = null,
+
     val notes: String?,
 
 )
@@ -293,6 +299,38 @@ data class AdminInviteGenerateRemote(
 data class AdminDeleteUserRemote(
 
     val tracksSentToModeration: Int = 0,
+
+)
+
+
+
+@Serializable
+
+data class AdminTrackUploadRemote(
+
+    val trackId: Int,
+
+    val status: String = "ok",
+
+    val title: String = "",
+
+    val artist: String? = null,
+
+    val coverUrl: String = "",
+
+)
+
+
+
+@Serializable
+
+data class AdminTrackProbeRemote(
+
+    val title: String? = null,
+
+    val artist: String? = null,
+
+    val coverBase64: String? = null,
 
 )
 

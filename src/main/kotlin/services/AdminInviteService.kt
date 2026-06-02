@@ -21,6 +21,9 @@ data class AdminInviteKeyRow(
     val issuedByAvatarUrl: String?,
     val createdAt: String?,
     val revokedAt: String?,
+    val redeemedAt: String?,
+    val redeemedByUserId: Long?,
+    val redeemedByNickname: String?,
     val notes: String?,
 )
 
@@ -42,15 +45,19 @@ fun adminListInviteKeys(limit: Int, includeRevoked: Boolean): List<AdminInviteKe
     val issuerIds = rows.mapNotNull { row ->
         row[InviteKeys.issuedByUserId] ?: row[InviteKeys.creatorUserId]
     }.distinct()
-    val usersById = if (issuerIds.isEmpty()) {
+    val redeemerIds = rows.mapNotNull { it[InviteKeys.redeemedByUserId] }.distinct()
+    val userIds = (issuerIds + redeemerIds).distinct()
+    val usersById = if (userIds.isEmpty()) {
         emptyMap()
     } else {
-        Users.selectAll().where { Users.id inList issuerIds }
+        Users.selectAll().where { Users.id inList userIds }
             .associate { it[Users.id] to it }
     }
     rows.map { row ->
         val issuerId = row[InviteKeys.issuedByUserId] ?: row[InviteKeys.creatorUserId]
         val u = usersById[issuerId]
+        val redeemerId = row[InviteKeys.redeemedByUserId]
+        val redeemer = redeemerId?.let { usersById[it] }
         AdminInviteKeyRow(
             id = row[InviteKeys.id],
             keyCode = row[InviteKeys.keyCode],
@@ -59,6 +66,9 @@ fun adminListInviteKeys(limit: Int, includeRevoked: Boolean): List<AdminInviteKe
             issuedByAvatarUrl = issuerId?.let { "/users/$it/avatar" },
             createdAt = row[InviteKeys.createdAt]?.toString(),
             revokedAt = row[InviteKeys.revokedAt]?.toString(),
+            redeemedAt = row[InviteKeys.redeemedAt]?.toString(),
+            redeemedByUserId = redeemerId,
+            redeemedByNickname = redeemer?.get(Users.nickname),
             notes = row[InviteKeys.notes],
         )
     }

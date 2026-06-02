@@ -6,6 +6,9 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
+import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.update
+import java.time.OffsetDateTime
 
 /** По умолчанию `true` (закрытая бета). Явно `false` в env — только для локальной отладки. */
 fun requireInviteKeyFromEnv(): Boolean {
@@ -29,7 +32,9 @@ fun normalizeInviteCode(raw: String?): String =
 private suspend fun inviteExistsInDbActive(normalized: String): Boolean =
     newSuspendedTransaction {
         InviteKeys.selectAll().where {
-            (InviteKeys.keyCode eq normalized) and InviteKeys.revokedAt.isNull()
+            (InviteKeys.keyCode eq normalized) and
+                InviteKeys.revokedAt.isNull() and
+                InviteKeys.redeemedAt.isNull()
         }.any()
     }
 
@@ -45,4 +50,20 @@ suspend fun isInviteCodeAccepted(code: String?): Boolean {
     }
     if (norm.isEmpty()) return false
     return norm in betaInviteStaticCodes() || inviteExistsInDbActive(norm)
+}
+
+/** Помечает ключ из `invite_keys` использованным после успешной регистрации. */
+fun redeemInviteKeyAfterRegister(code: String?, userId: Long) {
+    val norm = normalizeInviteCode(code)
+    if (norm.isEmpty() || norm in betaInviteStaticCodes()) return
+    transaction {
+        InviteKeys.update({
+            (InviteKeys.keyCode eq norm) and
+                InviteKeys.revokedAt.isNull() and
+                InviteKeys.redeemedAt.isNull()
+        }) {
+            it[InviteKeys.redeemedAt] = OffsetDateTime.now()
+            it[InviteKeys.redeemedByUserId] = userId
+        }
+    }
 }

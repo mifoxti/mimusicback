@@ -109,6 +109,15 @@
       background: #1a1418;
     }
     .meta { font-size: 0.85rem; color: var(--muted); margin-bottom: 8px; }
+    .badge-ok {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 8px;
+      font-size: 0.75rem;
+      background: rgba(129, 199, 132, 0.2);
+      color: #a5d6a7;
+      margin-left: 6px;
+    }
     .badge-warn {
       display: inline-block;
       background: rgba(255, 183, 77, 0.2);
@@ -190,6 +199,22 @@
       transition: width 0.12s ease-out;
     }
     .apk-progress-label { margin: 8px 0 0; font-size: 0.85rem; color: var(--muted); }
+    .section-search { margin: 12px 0 16px; }
+    .section-search input { width: 100%; margin: 4px 0 0; }
+    details.collapsible-block {
+      margin-bottom: 16px;
+      padding: 12px 16px;
+      background: var(--card);
+      border-radius: 16px;
+      border: 1px solid var(--border);
+    }
+    details.collapsible-block summary {
+      cursor: pointer;
+      font-weight: 600;
+      list-style: none;
+    }
+    details.collapsible-block summary::-webkit-details-marker { display: none; }
+    .section-list { margin-top: 0; }
   </style>
 </head>
 <body>
@@ -355,6 +380,51 @@
         throw new Error('Сессия истекла — войдите снова');
       }
       return res;
+    }
+
+    const COVER_PLACEHOLDER = 'data:image/svg+xml,' + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect fill="#2a2228" width="96" height="96"/><text x="48" y="52" text-anchor="middle" fill="#b8a8b0" font-size="12">нет обложки</text></svg>',
+    );
+
+    function trackCoverSrc(trackId) {
+      return `/tracks/${trackId}/cover?t=${Date.now()}`;
+    }
+
+    function bindCoverImg(img, trackId) {
+      img.src = trackCoverSrc(trackId);
+      img.onerror = () => {
+        img.onerror = null;
+        img.src = COVER_PLACEHOLDER;
+      };
+    }
+
+    function appendSectionSearch(panel, placeholder) {
+      const wrap = document.createElement('div');
+      wrap.className = 'section-search';
+      wrap.innerHTML = `<label>Поиск</label><input type="search" placeholder="${escapeAttr(placeholder)}" data-section-search />`;
+      panel.appendChild(wrap);
+      const input = wrap.querySelector('input');
+      input.addEventListener('input', () => {
+        const q = input.value.trim().toLowerCase();
+        panel.querySelectorAll('.section-list .card').forEach((card) => {
+          const hay = (card.dataset.searchText || card.textContent || '').toLowerCase();
+          card.style.display = !q || hay.includes(q) ? '' : 'none';
+        });
+      });
+      return input;
+    }
+
+    async function probeAudioMetadata(file) {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/admin/api/tracks/probe', {
+        method: 'POST',
+        headers: { 'X-Admin-Key': adminKey },
+        body: fd,
+      });
+      const data = await parseJsonResponse(res);
+      if (!res.ok) throw new Error(data.error || 'Не удалось прочитать метаданные');
+      return data;
     }
 
     function logout() {
@@ -555,12 +625,15 @@
           el.className = 'card';
           const avatar = k.issuedByAvatarUrl || '';
           const revokedBadge = k.revokedAt ? '<span class="badge-warn">отозван</span>' : '';
+          const usedBadge = k.redeemedAt
+            ? `<span class="badge-warn">использован · ${escapeHtml(k.redeemedByNickname || '?')} (id ${k.redeemedByUserId || '—'})</span>`
+            : '<span class="badge-ok">свободен</span>';
           el.innerHTML = `
             <img class="cover" src="${avatar}" alt="" loading="lazy" />
             <div>
-              <div class="meta">#${k.id} · ${escapeHtml(k.issuedByNickname || '?')} (id ${k.issuedByUserId || '—'}) ${revokedBadge}</div>
+              <div class="meta">#${k.id} · ${escapeHtml(k.issuedByNickname || '?')} (id ${k.issuedByUserId || '—'}) ${revokedBadge} ${usedBadge}</div>
               <div class="key-code">${escapeHtml(k.keyCode)}</div>
-              <div class="meta">${escapeHtml(k.createdAt || '')}${k.notes ? ' · ' + escapeHtml(k.notes) : ''}</div>
+              <div class="meta">${escapeHtml(k.createdAt || '')}${k.redeemedAt ? ' · использован: ' + escapeHtml(k.redeemedAt) : ''}${k.notes ? ' · ' + escapeHtml(k.notes) : ''}</div>
             </div>
             <div class="actions">
               ${k.revokedAt ? '' : '<button type="button" class="danger" data-act="revoke">Отозвать</button>'}
@@ -592,10 +665,11 @@
     function renderTrackCard(t, panel, { moderation = false } = {}) {
       const el = document.createElement('div');
       el.className = 'card' + (moderation || t.moderationPending ? ' moderation' : '');
+      el.dataset.searchText = `#${t.id} ${t.title} ${artistsToInput(t.artists, t.artist)} ${t.uploaderNickname || ''} ${t.uploaderUserId}`;
       const prev = t.previousUploaderLabel ? ` · был: ${escapeHtml(t.previousUploaderLabel)}` : '';
       const modBadge = t.moderationPending ? '<span class="badge-warn">модерация</span>' : '';
       el.innerHTML = `
-        <img class="cover" src="${t.coverUrl}?t=${Date.now()}" alt="" loading="lazy" />
+        <img class="cover" alt="" loading="lazy" />
         <div>
           <div class="meta">#${t.id} · загрузил: ${escapeHtml(t.uploaderNickname || '')} (${t.uploaderUserId})${prev}${modBadge}</div>
           <label>Название</label>
@@ -619,11 +693,33 @@
           <div class="file-row"><input type="file" accept="audio/*,.mp3,.m4a,.wav" data-f="audioFile" /></div>
         </div>
         <div class="actions">
+          <button type="button" class="ghost small" data-act="reload-cover">Обновить превью</button>
+          <button type="button" class="ghost small" data-act="probe-audio">Метаданные из файла</button>
           <button type="button" data-act="save">Сохранить метаданные</button>
           <button type="button" data-act="upload-cover">Загрузить обложку</button>
           <button type="button" data-act="upload-audio">Заменить аудио</button>
           <button type="button" class="danger" data-act="delete">Удалить</button>
         </div>`;
+
+      const coverImg = el.querySelector('.cover');
+      bindCoverImg(coverImg, t.id);
+
+      el.querySelector('[data-act=reload-cover]').onclick = () => bindCoverImg(coverImg, t.id);
+
+      el.querySelector('[data-act=probe-audio]').onclick = async () => {
+        const file = el.querySelector('[data-f=audioFile]').files[0];
+        if (!file) { statusEl.textContent = 'Сначала выберите аудиофайл'; return; }
+        try {
+          statusEl.textContent = 'Чтение тегов…';
+          const data = await probeAudioMetadata(file);
+          if (data.title) el.querySelector('[data-f=title]').value = data.title;
+          if (data.artist) el.querySelector('[data-f=artists]').value = data.artist;
+          if (data.coverBase64) coverImg.src = 'data:image/png;base64,' + data.coverBase64;
+          statusEl.textContent = `Теги для #${t.id} подставлены (сохраните и загрузите аудио при необходимости)`;
+        } catch (e) {
+          statusEl.textContent = e.message;
+        }
+      };
 
       el.querySelector('[data-act=search-uploader]').onclick = async () => {
         const q = el.querySelector('[data-f=uploaderSearch]').value.trim();
@@ -672,7 +768,7 @@
           const err = await res.json();
           throw new Error(err.error || 'Ошибка обложки');
         }
-        el.querySelector('.cover').src = `${t.coverUrl}?t=${Date.now()}`;
+        bindCoverImg(el.querySelector('.cover'), t.id);
         statusEl.textContent = `Обложка #${t.id} обновлена`;
       };
 
@@ -703,11 +799,106 @@
       statusEl.textContent = 'Загрузка треков…';
       const panel = panels.tracks;
       panel.innerHTML = '';
+      const uploadDetails = document.createElement('details');
+      uploadDetails.className = 'collapsible-block';
+      uploadDetails.innerHTML = `
+        <summary>Загрузить новый трек (MP3/WAV/M4A)</summary>
+        <p class="hint" style="margin-top:12px">Трек создаётся от имени выбранного пользователя. Сначала выберите файл и нажмите «Подтянуть метаданные», затем при необходимости отредактируйте поля.</p>
+        <label>ID пользователя-загрузчика</label>
+        <input id="adminUploadUserId" type="number" placeholder="например 5" />
+        <label>Название</label>
+        <input id="adminUploadTitle" type="text" />
+        <label>Исполнители (через запятую)</label>
+        <input id="adminUploadArtist" type="text" />
+        <label>Аудиофайл</label>
+        <div class="file-row"><input type="file" id="adminUploadAudio" accept="audio/*,.mp3,.m4a,.wav" /></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">
+          <button type="button" class="ghost" id="adminUploadProbeBtn">Подтянуть метаданные</button>
+          <button type="button" id="adminUploadTrackBtn">Загрузить на сервер</button>
+        </div>
+        <div id="adminUploadPreview" style="margin-top:12px;display:none">
+          <img id="adminUploadCoverImg" alt="cover" style="width:96px;height:96px;object-fit:cover;border-radius:8px;background:#333" />
+          <p class="meta" id="adminUploadMeta"></p>
+        </div>`;
+      panel.appendChild(uploadDetails);
+      appendSectionSearch(panel, 'ID, название, исполнитель, ник загрузчика…');
+      const listWrap = document.createElement('div');
+      listWrap.className = 'grid section-list';
+      panel.appendChild(listWrap);
+
+      uploadDetails.querySelector('#adminUploadProbeBtn').onclick = async () => {
+        const fileInput = document.getElementById('adminUploadAudio');
+        if (!fileInput.files || !fileInput.files[0]) {
+          statusEl.textContent = 'Выберите аудиофайл';
+          return;
+        }
+        try {
+          statusEl.textContent = 'Чтение тегов из файла…';
+          const data = await probeAudioMetadata(fileInput.files[0]);
+          if (data.title) document.getElementById('adminUploadTitle').value = data.title;
+          if (data.artist) document.getElementById('adminUploadArtist').value = data.artist;
+          const preview = document.getElementById('adminUploadPreview');
+          const img = document.getElementById('adminUploadCoverImg');
+          if (data.coverBase64 && preview && img) {
+            preview.style.display = 'block';
+            img.style.display = '';
+            img.src = 'data:image/png;base64,' + data.coverBase64;
+          }
+          statusEl.textContent = 'Метаданные подставлены в форму';
+        } catch (e) {
+          statusEl.textContent = e.message;
+        }
+      };
+
+      uploadDetails.querySelector('#adminUploadTrackBtn').onclick = async () => {
+        const fileInput = document.getElementById('adminUploadAudio');
+        const uid = document.getElementById('adminUploadUserId').value.trim();
+        if (!uid || !fileInput.files || !fileInput.files[0]) {
+          statusEl.textContent = 'Укажите ID пользователя и файл';
+          return;
+        }
+        const fd = new FormData();
+        fd.append('uploaderUserId', uid);
+        fd.append('file', fileInput.files[0]);
+        const title = document.getElementById('adminUploadTitle').value.trim();
+        const artist = document.getElementById('adminUploadArtist').value.trim();
+        if (title) fd.append('title', title);
+        if (artist) fd.append('artist', artist);
+        try {
+          statusEl.textContent = 'Загрузка трека…';
+          const res = await fetch('/admin/api/tracks/upload', {
+            method: 'POST',
+            headers: { 'X-Admin-Key': adminKey },
+            body: fd,
+          });
+          const data = await parseJsonResponse(res);
+          if (!res.ok) throw new Error(data.error || 'Ошибка');
+          const t = data.title ? ` «${data.title}»` : '';
+          const a = data.artist ? ` — ${data.artist}` : '';
+          statusEl.textContent = `Трек #${data.trackId}${t}${a}`;
+          if (data.title) document.getElementById('adminUploadTitle').value = data.title;
+          if (data.artist) document.getElementById('adminUploadArtist').value = data.artist;
+          const preview = document.getElementById('adminUploadPreview');
+          const img = document.getElementById('adminUploadCoverImg');
+          const meta = document.getElementById('adminUploadMeta');
+          if (data.trackId && preview && img) {
+            preview.style.display = 'block';
+            bindCoverImg(img, data.trackId);
+            if (meta) {
+              meta.textContent = `#${data.trackId}${data.title ? ' — ' + data.title : ''}${data.artist ? ' · ' + data.artist : ''}`;
+            }
+          }
+          fileInput.value = '';
+          loadTracks();
+        } catch (e) {
+          statusEl.textContent = e.message;
+        }
+      };
       try {
         const res = await api('/tracks?limit=200');
         const items = await res.json();
         statusEl.textContent = `Треков: ${items.length}`;
-        items.forEach((t) => renderTrackCard(t, panel));
+        items.forEach((t) => renderTrackCard(t, listWrap));
       } catch (e) {
         statusEl.textContent = e.message;
       }
@@ -717,15 +908,19 @@
       statusEl.textContent = 'Загрузка очереди модерации…';
       const panel = panels.moderation;
       panel.innerHTML = '';
+      appendSectionSearch(panel, 'ID, название, исполнитель…');
+      const listWrap = document.createElement('div');
+      listWrap.className = 'grid section-list';
+      panel.appendChild(listWrap);
       try {
         const res = await api('/tracks/moderation?limit=200');
         const items = await res.json();
         statusEl.textContent = `В очереди: ${items.length}`;
         if (!items.length) {
-          panel.innerHTML = '<p class="meta">Очередь пуста. Треки попадают сюда после удаления автора.</p>';
+          listWrap.innerHTML = '<p class="meta">Очередь пуста. Треки попадают сюда после удаления автора.</p>';
           return;
         }
-        items.forEach((t) => renderTrackCard(t, panel, { moderation: true }));
+        items.forEach((t) => renderTrackCard(t, listWrap, { moderation: true }));
       } catch (e) {
         statusEl.textContent = e.message;
       }
@@ -735,6 +930,10 @@
       statusEl.textContent = 'Загрузка пользователей…';
       const panel = panels.users;
       panel.innerHTML = '';
+      appendSectionSearch(panel, 'ID, ник, email…');
+      const listWrap = document.createElement('div');
+      listWrap.className = 'grid section-list';
+      panel.appendChild(listWrap);
       try {
         const res = await api('/users?limit=200');
         const items = await res.json();
@@ -742,6 +941,7 @@
         items.forEach((u) => {
           const el = document.createElement('div');
           el.className = 'card';
+          el.dataset.searchText = `#${u.id} ${u.nickname} ${u.email || ''}`;
           el.innerHTML = `
             <img class="cover" src="${u.avatarUrl}" alt="" loading="lazy" />
             <div>
@@ -787,7 +987,7 @@
             statusEl.textContent = `Удалён. В модерацию: ${data.tracksSentToModeration ?? 0} треков`;
             el.remove();
           };
-          panel.appendChild(el);
+          listWrap.appendChild(el);
         });
       } catch (e) {
         statusEl.textContent = e.message;
@@ -798,6 +998,10 @@
       statusEl.textContent = 'Загрузка мыслей…';
       const panel = panels.thoughts;
       panel.innerHTML = '';
+      appendSectionSearch(panel, 'ID, автор, текст…');
+      const listWrap = document.createElement('div');
+      listWrap.className = 'grid section-list';
+      panel.appendChild(listWrap);
       try {
         const res = await api('/thoughts?limit=200');
         const items = await res.json();
@@ -805,6 +1009,7 @@
         items.forEach((th) => {
           const el = document.createElement('div');
           el.className = 'card thought-card';
+          el.dataset.searchText = `#${th.id} ${th.authorNickname || ''} ${th.bodyText || ''}`;
           el.innerHTML = `
             <div>
               <div class="meta">#${th.id} · @${escapeHtml(th.authorNickname || th.authorUserId)} · ${escapeHtml(th.createdAt || '')}</div>
@@ -836,7 +1041,7 @@
             await api(`/thoughts/${th.id}`, { method: 'DELETE' });
             el.remove();
           };
-          panel.appendChild(el);
+          listWrap.appendChild(el);
         });
       } catch (e) {
         statusEl.textContent = e.message;

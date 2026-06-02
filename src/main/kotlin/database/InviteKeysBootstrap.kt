@@ -24,6 +24,18 @@ fun ensureInviteKeysAdminColumns() {
             DROP CONSTRAINT IF EXISTS unique_creator_user_id
             """.trimIndent(),
         )
+        exec(
+            """
+            ALTER TABLE invite_keys
+            ADD COLUMN IF NOT EXISTS redeemed_at timestamp with time zone
+            """.trimIndent(),
+        )
+        exec(
+            """
+            ALTER TABLE invite_keys
+            ADD COLUMN IF NOT EXISTS redeemed_by_user_id bigint
+            """.trimIndent(),
+        )
         SchemaUtils.createMissingTablesAndColumns(InviteKeys)
     }
 }

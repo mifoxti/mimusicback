@@ -8,6 +8,7 @@ import com.example.database.Thoughts
 import com.example.database.TrackGenres
 import com.example.database.TrackLikes
 import com.example.database.Tracks
+import com.example.database.Users
 import com.example.database.UserNowPlaying
 import com.example.services.TrackGenreService
 import com.example.config.uploadMaxBytes
@@ -32,6 +33,7 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
@@ -70,7 +72,15 @@ fun Application.configureTrackRouting() {
             }
             val ids = tracks.map { it[Tracks.id] }
             val genreMap = TrackGenreService.loadGenreSlugsForTracks(ids)
+            val uploaderIds = tracks.map { it[Tracks.uploaderUserId] }.distinct()
+            val nickById = newSuspendedTransaction {
+                if (uploaderIds.isEmpty()) emptyMap()
+                else Users.selectAll()
+                    .where { Users.id inList uploaderIds }
+                    .associate { it[Users.id] to (it[Users.nickname].trim()) }
+            }
             val out = tracks.map {
+                val uid = it[Tracks.uploaderUserId]
                 TrackRemote(
                     id = it[Tracks.id].toInt(),
                     title = it[Tracks.title],
@@ -78,7 +88,38 @@ fun Application.configureTrackRouting() {
                     duration = it[Tracks.durationMs]?.div(1000),
                     cover = coverBase64ForApiList(it[Tracks.audioStorageKey], it[Tracks.coverStorageKey]),
                     genres = genreMap[it[Tracks.id]].orEmpty(),
+                    uploaderUserId = uid.toInt(),
+                    uploaderNickname = nickById[uid]?.takeIf { n -> n.isNotEmpty() },
                 )
+            }
+            call.respond(out)
+        }
+
+        get("/tracks/recent-uploaders") {
+            val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 20) ?: 8
+            val myUserId = call.currentUserId()?.toLong()
+            val out = newSuspendedTransaction {
+                val rows = Tracks.selectAll()
+                    .orderBy(Tracks.id, SortOrder.DESC)
+                    .limit(limit * 4)
+                    .toList()
+                val seen = mutableSetOf<Long>()
+                val result = mutableListOf<RecentUploaderRemote>()
+                for (row in rows) {
+                    val uid = row[Tracks.uploaderUserId]
+                    if (myUserId != null && uid == myUserId) continue
+                    if (!seen.add(uid)) continue
+                    val nick = Users.selectAll()
+                        .where { Users.id eq uid }
+                        .singleOrNull()
+                        ?.get(Users.nickname)
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: "user_$uid"
+                    result.add(RecentUploaderRemote(userId = uid.toInt(), nickname = nick))
+                    if (result.size >= limit) break
+                }
+                result
             }
             call.respond(out)
         }
@@ -88,8 +129,13 @@ fun Application.configureTrackRouting() {
                 call.respond(HttpStatusCode.BadRequest, "Invalid track id")
                 return@get
             }
-            val row = newSuspendedTransaction {
-                Tracks.selectAll().where { Tracks.id eq trackId }.singleOrNull()
+            val (row, uploaderNick) = newSuspendedTransaction {
+                val r = Tracks.selectAll().where { Tracks.id eq trackId }.singleOrNull()
+                    ?: return@newSuspendedTransaction null
+                val uid = r[Tracks.uploaderUserId]
+                val nick = Users.selectAll().where { Users.id eq uid }.singleOrNull()
+                    ?.get(Users.nickname)
+                r to nick
             } ?: run {
                 call.respond(HttpStatusCode.NotFound, "Track not found")
                 return@get
@@ -103,6 +149,9 @@ fun Application.configureTrackRouting() {
                     duration = row[Tracks.durationMs]?.div(1000),
                     cover = coverBase64ForApiList(row[Tracks.audioStorageKey], row[Tracks.coverStorageKey]),
                     genres = genres,
+                    uploaderUserId = row[Tracks.uploaderUserId].toInt(),
+                    uploaderNickname = uploaderNick?.takeIf { it.isNotBlank() }
+                        ?: "user_${row[Tracks.uploaderUserId]}",
                 ),
             )
         }
