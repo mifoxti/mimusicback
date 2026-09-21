@@ -1,7 +1,61 @@
-<html>
- <head>
- </head>
- <body>
-   <h1>Hello Ktor!</h1>
- </body>
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#17131c">
+  <meta name="description" content="Слушайте музыку в MiMusic: каталог, любимые треки и ваши плейлисты прямо в браузере.">
+  <title>MiMusic — музыка рядом</title>
+  <link rel="icon" href="/web/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/web/styles.css">
+  <script type="module" src="/web/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">К содержимому</a>
+  <aside class="sidebar" aria-label="Навигация">
+    <a class="brand" href="#home"><img src="/web/mark.svg" width="36" height="36" alt=""><span>MiMusic<span class="brand-caption">МУЗЫКА РЯДОМ</span></span></a>
+    <p class="nav-label">ВАША МУЗЫКА</p>
+    <nav>
+      <a href="#home" data-nav="home"><span data-icon="home"></span><span>Главная</span></a>
+      <a href="#search" data-nav="search"><span data-icon="search"></span><span>Поиск</span></a>
+      <a href="#library" data-nav="library"><span data-icon="library"></span><span>Медиатека</span></a>
+      <a href="#favorites" data-nav="favorites"><span data-icon="heart"></span><span>Любимые треки</span></a>
+      <a href="#friends" data-nav="friends"><span data-icon="user"></span><span>Друзья</span></a>
+      <a href="#rooms" data-nav="rooms"><span data-icon="rooms"></span><span>Вместе слушаем</span></a>
+      <a href="#settings" data-nav="settings"><span data-icon="settings"></span><span>Настройки</span></a>
+    </nav>
+    <div class="sidebar-divider"></div>
+    <div class="playlist-heading"><span class="nav-label">ПЛЕЙЛИСТЫ</span><button class="icon-button" id="newPlaylist" aria-label="Создать плейлист"><span data-icon="plus"></span></button></div>
+    <div id="sidebarPlaylists" class="sidebar-playlists"><p class="muted">Войдите, чтобы увидеть свои подборки.</p></div>
+    <div class="sidebar-bottom"><span class="small-mark">♪</span><strong>Музыка с собой</strong><p>Откройте MiMusic на Android.</p><button class="text-button" id="downloadApp">Скачать приложение <span data-icon="arrow"></span></button></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar">
+      <a class="mobile-brand" href="#home" aria-label="MiMusic — главная"><img src="/web/mark.svg" width="32" height="32" alt=""></a>
+      <form id="searchForm" role="search" class="search-box"><span data-icon="search"></span><input id="searchInput" type="search" maxlength="64" placeholder="Треки, исполнители" aria-label="Поиск треков и исполнителей" autocomplete="off"><kbd>/</kbd></form>
+      <button class="account-button" id="accountButton"><span class="avatar" id="accountAvatar" data-icon="user"></span><span id="accountLabel">Войти</span></button>
+    </header>
+    <main id="content" tabindex="-1" aria-busy="true"><div class="loading-state"><span class="spinner"></span><p>Собираем музыку для вас…</p></div></main>
+    <footer class="page-footer"><span>MiMusic / WEB</span><span>Ваш ритм. Ваше пространство.</span></footer>
+  </div>
+  <aside id="queuePanel" class="queue-panel" aria-label="Очередь воспроизведения" hidden><div class="section-heading"><h2>Далее в очереди</h2><button id="closeQueue" class="icon-button" aria-label="Закрыть очередь"><span data-icon="close"></span></button></div><div class="queue-options"><button id="queueShuffle" class="chip" aria-pressed="false">Перемешать</button><button id="queueRepeat" class="chip" aria-pressed="false">Без повтора</button></div><div id="queueList"></div></aside>
+  <section class="player" aria-label="Плеер">
+    <div class="now-playing"><div id="playerCover" class="player-cover cover-placeholder"><span data-icon="music"></span></div><div class="now-text"><strong id="playerTitle">Музыка начинается здесь</strong><span id="playerArtist">Выберите трек</span></div><button id="playerLike" class="icon-button" aria-label="В избранное" aria-pressed="false" disabled><span data-icon="heart"></span></button></div>
+    <div class="transport"><div class="transport-buttons"><button id="shuffle" class="icon-button optional-control" aria-label="Случайный порядок" aria-pressed="false"><span data-icon="shuffle"></span></button><button id="previous" class="icon-button" aria-label="Предыдущий трек" disabled><span data-icon="previous"></span></button><button id="playPause" class="play-button" aria-label="Воспроизвести" disabled><span data-icon="play"></span></button><button id="next" class="icon-button" aria-label="Следующий трек" disabled><span data-icon="next"></span></button><button id="repeat" class="icon-button optional-control" aria-label="Повтор выключен" aria-pressed="false"><span data-icon="repeat"></span></button></div><div class="seek-row"><time id="elapsed">0:00</time><input id="seek" type="range" min="0" max="100" step="0.1" value="0" aria-label="Позиция воспроизведения" disabled><time id="duration">0:00</time></div></div>
+    <div class="player-extras"><button id="miniRoom" class="icon-button" aria-label="Совместное прослушивание"><span data-icon="rooms"></span></button><button id="queueToggle" class="icon-button" aria-label="Открыть очередь" aria-expanded="false" aria-controls="queuePanel"><span data-icon="queue"></span></button><button id="mute" class="icon-button" aria-label="Выключить звук"><span data-icon="volume"></span></button><input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Громкость"></div>
+  </section>
+  <section id="fullPlayer" class="full-player" aria-label="Полноэкранный плеер" hidden>
+    <button id="closeFullPlayer" class="icon-button full-player-close" aria-label="Свернуть плеер"><span data-icon="close"></span></button>
+    <div id="fullPlayerArt" class="full-player-art cover-placeholder"><span data-icon="music"></span></div>
+    <p class="eyebrow" id="fullPlayerKicker">СЕЙЧАС ИГРАЕТ</p><h1 id="fullPlayerTitle">Выберите трек</h1><p id="fullPlayerArtist" class="muted">MiMusic</p>
+    <div class="full-player-controls"><button id="fullPrevious" class="icon-button" aria-label="Предыдущий"><span data-icon="previous"></span></button><button id="fullPlayPause" class="full-play-button" aria-label="Воспроизвести"><span data-icon="play"></span></button><button id="fullNext" class="icon-button" aria-label="Следующий"><span data-icon="next"></span></button></div>
+    <div class="full-seek"><time id="fullElapsed">0:00</time><input id="fullSeek" type="range" min="0" max="100" step="0.1" value="0" aria-label="Позиция воспроизведения"><time id="fullDuration">0:00</time></div>
+    <div class="full-player-tools"><button id="fullLike" class="icon-button" aria-label="В избранное"><span data-icon="heart"></span></button><button id="fullShuffle" class="icon-button" aria-label="Перемешать"><span data-icon="shuffle"></span></button><button id="fullRepeat" class="icon-button" aria-label="Повтор"><span data-icon="repeat"></span></button><button id="fullQueue" class="icon-button" aria-label="Очередь"><span data-icon="queue"></span></button><button id="fullMute" class="icon-button" aria-label="Громкость"><span data-icon="volume"></span></button><input id="fullVolume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Громкость"></div>
+    <button id="fullRoom" class="button secondary">Совместное прослушивание</button>
+  </section>
+  <audio id="audio" preload="metadata"></audio>
+  <dialog id="dialog" aria-labelledby="dialogTitle"><div class="dialog-top"><img src="/web/mark.svg" width="32" height="32" alt=""><button id="closeDialog" class="icon-button" aria-label="Закрыть"><span data-icon="close"></span></button></div><div id="dialogBody"></div></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <noscript><div class="no-script">Для веб-плеера MiMusic нужен JavaScript. Включите его в настройках браузера.</div></noscript>
+</body>
 </html>
