@@ -106,7 +106,7 @@ class ColistenRoomManagerTest {
     }
 
     @Test
-    fun guestCommand_updatesOnlyQueueWhenAllowed() {
+    fun guestCommand_appliesCapabilitiesAndQueueWhenAllowed() {
         val roomId = ColistenRoomManager.createRoom(
             ownerId = 20,
             isOpen = true,
@@ -141,13 +141,13 @@ class ColistenRoomManagerTest {
         )
 
         assertNotNull(updated)
-        assertEquals(1, updated.trackId)
-        assertEquals("srv:1", updated.trackKey)
+        assertEquals(2, updated.trackId)
+        assertEquals("srv:2", updated.trackKey)
         assertEquals(listOf("srv:2"), updated.queueTrackKeys)
-        assertEquals(7.0, updated.positionSeconds)
-        assertEquals(true, updated.playing)
+        assertEquals(15.0, updated.positionSeconds)
+        assertEquals(false, updated.playing)
         assertEquals(false, updated.shuffleEnabled)
-        assertEquals("off", updated.repeatMode)
+        assertEquals("all", updated.repeatMode)
         ColistenRoomManager.leaveRoom(roomId, 20)
     }
 
@@ -188,13 +188,13 @@ class ColistenRoomManagerTest {
         )
 
         assertNotNull(command)
-        assertNull(command.trackId)
-        assertNull(command.trackKey)
+        assertEquals(2, command.trackId)
+        assertEquals("srv:2", command.trackKey)
         assertEquals(listOf("srv:2"), command.queueTrackKeys)
-        assertNull(command.position)
-        assertNull(command.playing)
-        assertNull(command.shuffleEnabled)
-        assertNull(command.repeatMode)
+        assertEquals(33.0, command.position)
+        assertEquals(false, command.playing)
+        assertEquals(true, command.shuffleEnabled)
+        assertEquals("all", command.repeatMode)
 
         ColistenRoomManager.leaveRoom(roomId, 31)
         ColistenRoomManager.leaveRoom(roomId, 30)

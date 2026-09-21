@@ -57,7 +57,8 @@ fun Application.configureColistenWebSocket() {
                 close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "Only friends can join"))
                 return@webSocket
             }
-            val joinedState = ColistenRoomManager.joinRoom(roomId, userId) { msg ->
+            val connectionId = java.util.UUID.randomUUID().toString()
+            val joinedState = ColistenRoomManager.joinRoom(roomId, userId, connectionId) { msg ->
                 send(Frame.Text(msg))
             }
             if (joinedState == null) {
@@ -89,6 +90,30 @@ fun Application.configureColistenWebSocket() {
                             if (!allowed) {
                                 continue
                             }
+                            if (msg.type == "leave") {
+                                if (isOwner) {
+                                    ColistenRoomManager.dismissRoomAsOwner(roomId, connectionId)
+                                } else {
+                                    ColistenRoomManager.leaveRoom(roomId, userId, connectionId)
+                                }
+                                break
+                            }
+                            if (msg.type == "command") {
+                                val ordering = ColistenRoomManager.acceptCommandOrdering(roomId, userId, msg)
+                                if (ordering != "accepted") {
+                                    val ackState = ColistenRoomManager.getState(roomId)
+                                    send(Frame.Text(ackToJson(ColistenCommandAck(
+                                        commandId = msg.commandId, status = ordering,
+                                        stateVersion = ackState?.stateVersion ?: 0L,
+                                        state = ackState,
+                                    ))))
+                                    continue
+                                }
+                            }
+                            if (msg.type == "command" && isOwner &&
+                                !ColistenRoomManager.shouldAcceptRemoteCommand(roomId, userId, msg)) {
+                                continue
+                            }
                             if (msg.type == "command" && !isOwner) {
                                 val command = buildRemoteGuestCommand(roomId, msg, userId)
                                 if (command != null) {
@@ -100,6 +125,11 @@ fun Application.configureColistenWebSocket() {
                                     println(
                                         "[colisten] WS remote_command room=$roomId sender=$userId owner=${current.ownerId} sent=$sent",
                                     )
+                                    send(Frame.Text(ackToJson(ColistenCommandAck(
+                                        commandId = msg.commandId,
+                                        status = if (sent) "forwarded" else "host_unavailable",
+                                        stateVersion = current.stateVersion,
+                                    ))))
                                 }
                                 continue
                             }
@@ -134,6 +164,12 @@ fun Application.configureColistenWebSocket() {
                                 else -> null
                             }
                             if (updated != null) {
+                                if (msg.type == "command") {
+                                    send(Frame.Text(ackToJson(ColistenCommandAck(
+                                        commandId = msg.commandId, status = "applied",
+                                        stateVersion = updated.stateVersion, state = updated,
+                                    ))))
+                                }
                                 println(
                                     "[colisten] WS updated room=$roomId v=${updated.stateVersion} trackId=${updated.trackId} trackKey=${updated.trackKey} pos=${updated.positionSeconds} playing=${updated.playing} shuffle=${updated.shuffleEnabled} repeat=${updated.repeatMode}",
                                 )
@@ -147,10 +183,13 @@ fun Application.configureColistenWebSocket() {
                 val stateBeforeLeave = ColistenRoomManager.getState(roomId)
                 val isOwner = stateBeforeLeave?.ownerId == userId
                 if (isOwner) {
-                    ColistenRoomManager.dismissRoomAsOwner(roomId)
-                    println("[colisten] WS owner left, room dismissed room=$roomId user=$userId")
+                    val recovering = ColistenRoomManager.markOwnerDisconnected(roomId, userId, connectionId)
+                    if (recovering != null) {
+                        broadcast(roomId, recovering)
+                        println("[colisten] WS owner disconnected; recovery window room=$roomId until=${recovering.recoverUntilMs}")
+                    }
                 } else {
-                    val afterLeave = ColistenRoomManager.leaveRoom(roomId, userId)
+                    val afterLeave = ColistenRoomManager.leaveRoom(roomId, userId, connectionId)
                     println("[colisten] WS leave room=$roomId user=$userId remaining=${afterLeave?.participantIds}")
                     if (afterLeave != null) {
                         broadcast(roomId, afterLeave)

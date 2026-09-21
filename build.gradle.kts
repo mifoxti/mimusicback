@@ -6,9 +6,7 @@ plugins {
 }
 
 kotlin {
-    // Corretto/JDK at D:\AmazonCoretto is 20 — toolchain(17) fails unless JDK 17 is installed.
-    // With JDK 17+ installed, you can set this back to 17.
-    jvmToolchain(20)
+    jvmToolchain(17)
 }
 
 group = "com.example"
@@ -26,6 +24,7 @@ repositories {
 }
 
 dependencies {
+    implementation("org.bouncycastle:bcprov-jdk18on:1.85")
     // Ktor
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.auth)

@@ -36,11 +36,12 @@ object FcmPushClient {
         body: String,
         imageUrl: String?,
         data: JsonObject,
+        dataOnly: Boolean = false,
     ) {
         val legacyKey = getenv("FCM_SERVER_KEY")?.trim().orEmpty()
         when {
-            v1 != null -> v1!!.send(deviceToken, title, body, imageUrl, data)
-            legacyKey.isNotEmpty() -> sendFcmLegacy(legacyKey, deviceToken, title, body, imageUrl, data)
+            v1 != null -> v1!!.send(deviceToken, title, body, imageUrl, data, dataOnly)
+            legacyKey.isNotEmpty() -> sendFcmLegacy(legacyKey, deviceToken, title, body, imageUrl, data, dataOnly)
             else -> fcmLog.debug("FCM not configured; skip push")
         }
     }
@@ -56,6 +57,7 @@ private class V1Config(
         body: String,
         imageUrl: String?,
         data: JsonObject,
+        dataOnly: Boolean,
     ) {
         credentials.refreshIfExpired()
         val accessToken = credentials.accessToken.tokenValue
@@ -64,14 +66,16 @@ private class V1Config(
                 "message",
                 buildJsonObject {
                     put("token", deviceToken)
-                    put(
-                        "notification",
-                        buildJsonObject {
-                            put("title", title)
-                            put("body", body)
-                            imageUrl?.let { put("image", it) }
-                        },
-                    )
+                    if (!dataOnly) {
+                        put(
+                            "notification",
+                            buildJsonObject {
+                                put("title", title)
+                                put("body", body)
+                                imageUrl?.let { put("image", it) }
+                            },
+                        )
+                    }
                     put(
                         "data",
                         buildJsonObject {
@@ -146,6 +150,7 @@ private fun sendFcmLegacy(
     body: String,
     imageUrl: String?,
     data: JsonObject,
+    dataOnly: Boolean,
 ) {
     val notification = buildJsonObject {
         put("title", title)
@@ -155,7 +160,7 @@ private fun sendFcmLegacy(
     val root = buildJsonObject {
         put("to", token)
         put("priority", "high")
-        put("notification", notification)
+        if (!dataOnly) put("notification", notification)
         put("data", data)
     }
     val payload = fcmJson.encodeToString(JsonObject.serializer(), root)

@@ -8,6 +8,7 @@ import com.example.database.Tracks
 import com.example.database.clearUserNowPlaying
 import com.example.database.upsertUserNowPlaying
 import com.example.database.Users
+import com.example.auth.PasswordHash
 import com.example.features.tracks.TrackRemote
 import com.example.services.ListenStatsService
 import com.example.services.TrackGenreService
@@ -20,13 +21,14 @@ import com.example.utils.isValidInviteKeyBody
 import com.example.utils.normalizeInviteCode
 import com.example.utils.artistsDisplay
 import com.example.utils.primaryArtist
-import com.example.utils.sha256Hex
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.http.content.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.or
@@ -289,11 +291,14 @@ fun Application.configureProfileRouting() {
                 val ok = newSuspendedTransaction {
                     val row = Users.selectAll().where { Users.id eq uid }.singleOrNull()
                         ?: return@newSuspendedTransaction false
-                    if (row[Users.passwordHash] != sha256Hex(body.currentPassword)) {
+                    val valid = withContext(Dispatchers.Default) {
+                        PasswordHash.verify(body.currentPassword, row[Users.passwordHash])
+                    }
+                    if (!valid) {
                         return@newSuspendedTransaction false
                     }
                     Users.update({ Users.id eq uid }) {
-                        it[Users.passwordHash] = sha256Hex(body.newPassword)
+                        it[Users.passwordHash] = PasswordHash.hash(body.newPassword)
                         it[Users.updatedAt] = OffsetDateTime.now()
                     }
                     true

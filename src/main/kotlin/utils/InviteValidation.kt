@@ -52,18 +52,33 @@ suspend fun isInviteCodeAccepted(code: String?): Boolean {
     return norm in betaInviteStaticCodes() || inviteExistsInDbActive(norm)
 }
 
-/** Помечает ключ из `invite_keys` использованным после успешной регистрации. */
-fun redeemInviteKeyAfterRegister(code: String?, userId: Long) {
+/** Статические коды беты можно использовать многократно (не пишутся в `invite_keys`). */
+fun isBetaStaticInviteCode(code: String?): Boolean {
     val norm = normalizeInviteCode(code)
-    if (norm.isEmpty() || norm in betaInviteStaticCodes()) return
-    transaction {
-        InviteKeys.update({
-            (InviteKeys.keyCode eq norm) and
-                InviteKeys.revokedAt.isNull() and
-                InviteKeys.redeemedAt.isNull()
-        }) {
-            it[InviteKeys.redeemedAt] = OffsetDateTime.now()
-            it[InviteKeys.redeemedByUserId] = userId
-        }
+    return norm.isNotEmpty() && norm in betaInviteStaticCodes()
+}
+
+/**
+ * Атомарно помечает ключ использованным в текущей транзакции.
+ * @return `true`, если ключ не требовался, статический бета-код или успешное списание из `invite_keys`.
+ */
+fun redeemInviteKeyInTransaction(code: String?, userId: Long): Boolean {
+    val norm = normalizeInviteCode(code)
+    if (!requireInviteKeyFromEnv() && norm.isEmpty()) return true
+    if (norm.isEmpty()) return false
+    if (norm in betaInviteStaticCodes()) return true
+    val updated = InviteKeys.update({
+        (InviteKeys.keyCode eq norm) and
+            InviteKeys.revokedAt.isNull() and
+            InviteKeys.redeemedAt.isNull()
+    }) {
+        it[InviteKeys.redeemedAt] = OffsetDateTime.now()
+        it[InviteKeys.redeemedByUserId] = userId
     }
+    return updated > 0
+}
+
+/** @deprecated Используйте [redeemInviteKeyInTransaction] в одной транзакции с созданием пользователя. */
+fun redeemInviteKeyAfterRegister(code: String?, userId: Long) {
+    transaction { redeemInviteKeyInTransaction(code, userId) }
 }

@@ -3,18 +3,19 @@ package com.example.features.tracks
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.http.content.LocalFileContent
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
-import io.ktor.server.response.respondBytes
+import io.ktor.utils.io.ByteReadChannel
 import java.io.File
-import java.io.RandomAccessFile
 import kotlin.math.min
 
 private fun audioContentTypeForFile(file: File): ContentType =
     when (file.extension.lowercase()) {
         "m4a", "mp4" -> ContentType.parse("audio/mp4")
+        "wav" -> ContentType.parse("audio/wav")
         else -> ContentType.Audio.MPEG
     }
 
@@ -38,7 +39,7 @@ private fun satisfiableByteRange(spec: String, fileLength: Long): SatisfiableRan
     val startPart = trimmed.substring(0, dash).trim()
     val endPart = trimmed.substring(dash + 1).trim()
     val start = if (startPart.isEmpty()) 0L else startPart.toLongOrNull() ?: return null
-    if (start >= fileLength) return null
+    if (start < 0 || start >= fileLength) return null
     val endInclusive = if (endPart.isEmpty()) {
         last
     } else {
@@ -50,7 +51,9 @@ private fun satisfiableByteRange(spec: String, fileLength: Long): SatisfiableRan
 }
 
 /**
- * Отдаёт MP3 с диска: без `Range` — как раньше [LocalFileContent]; с одним `bytes=…` — **206** и **Content-Range**.
+ * Streams audio from disk; a single byte range returns 206 and Content-Range.
+ * LocalFileContent uses bounded channels, so a browser's open-ended range does
+ * not allocate the entire track or reject long recordings at an arbitrary size.
  * Multipart-range не поддерживаем (**400**).
  */
 suspend fun ApplicationCall.respondTrackAudioWithOptionalRange(file: File) {
@@ -89,31 +92,17 @@ suspend fun ApplicationCall.respondTrackAudioWithOptionalRange(file: File) {
         return
     }
 
-    val sliceLen = (range.endInclusive - range.start + 1L).toInt()
-    if (sliceLen <= 0) {
-        response.header(HttpHeaders.ContentRange, "bytes */$len")
-        respond(HttpStatusCode.RequestedRangeNotSatisfiable)
-        return
-    }
-
-    val maxSlice = 64 * 1024 * 1024
-    if (sliceLen > maxSlice) {
-        respond(HttpStatusCode.PayloadTooLarge, "Requested range too large")
-        return
-    }
-
-    val bytes = RandomAccessFile(file, "r").use { raf ->
-        raf.seek(range.start)
-        ByteArray(sliceLen).also { buf -> raf.readFully(buf) }
-    }
-
     response.header(
         HttpHeaders.ContentRange,
         "bytes ${range.start}-${range.endInclusive}/$len",
     )
-    respondBytes(
-        bytes = bytes,
-        contentType = audioType,
-        status = HttpStatusCode.PartialContent,
-    )
+    val content = LocalFileContent(file, audioType)
+    respond(object : OutgoingContent.ReadChannelContent() {
+        override val contentType: ContentType = audioType
+        override val contentLength: Long = range.endInclusive - range.start + 1L
+        override val status: HttpStatusCode = HttpStatusCode.PartialContent
+
+        override fun readFrom(): ByteReadChannel =
+            content.readFrom(range.start..range.endInclusive)
+    })
 }

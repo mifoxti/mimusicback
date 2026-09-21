@@ -94,6 +94,10 @@ fun Application.configureColistenRouting() {
         }
 
         get("/colisten/room/{roomId}") {
+            val requesterId = call.currentUserId()?.toInt() ?: run {
+                call.respond(HttpStatusCode.Unauthorized, "Missing or invalid token")
+                return@get
+            }
             val roomId = call.parameters["roomId"] ?: run {
                 call.respond(HttpStatusCode.BadRequest, "Missing roomId")
                 return@get
@@ -101,6 +105,10 @@ fun Application.configureColistenRouting() {
             val state = ColistenRoomManager.getState(roomId)
             if (state == null) {
                 call.respond(HttpStatusCode.NotFound, "Room not found")
+                return@get
+            }
+            if (!state.isOpen && requesterId != state.ownerId && requesterId !in state.participantIds) {
+                call.respond(HttpStatusCode.Forbidden, "Room is private")
                 return@get
             }
             println(
@@ -133,6 +141,11 @@ fun Application.configureColistenRouting() {
                 call.respond(HttpStatusCode.BadRequest, "Invalid body")
                 return@post
             }
+            if (body.type == "command" &&
+                ColistenRoomManager.acceptCommandOrdering(roomId, userId, body) != "accepted") {
+                call.respond(ColistenRoomManager.getState(roomId) ?: state)
+                return@post
+            }
             if (body.type == "command" && userId != state.ownerId) {
                 val command = buildRemoteGuestCommand(roomId, body, userId)
                 if (command == null) {
@@ -147,6 +160,11 @@ fun Application.configureColistenRouting() {
                 println(
                     "[colisten] REST remote_command room=$roomId sender=$userId owner=${state.ownerId} sent=$sent",
                 )
+                call.respond(state)
+                return@post
+            }
+            if (body.type == "command" &&
+                !ColistenRoomManager.shouldAcceptRemoteCommand(roomId, userId, body)) {
                 call.respond(state)
                 return@post
             }

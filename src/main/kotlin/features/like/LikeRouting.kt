@@ -3,6 +3,7 @@ package com.example.features.likes
 import com.example.database.TrackLikes
 import com.example.features.like.ToggleLikeRequest
 import com.example.features.like.ToggleLikeResponse
+import com.example.utils.currentUserId
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.request.*
@@ -18,7 +19,8 @@ import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransacti
 fun Application.configureLikeRouting() {
     routing {
         post("/tracks/{trackId}/like") {
-            println("Получен запрос")
+            val uid = call.currentUserId()?.toLong()
+                ?: return@post call.respond(HttpStatusCode.Unauthorized, "Missing or invalid token")
             val trackId = call.parameters["trackId"]?.toLongOrNull()
                 ?: return@post call.respond(HttpStatusCode.BadRequest, "Invalid track ID")
 
@@ -27,10 +29,14 @@ fun Application.configureLikeRouting() {
             } catch (e: Exception) {
                 return@post call.respond(HttpStatusCode.BadRequest, "Invalid request body")
             }
+            // Keep the existing request format used by the Android client, but
+            // only the authenticated account can change its library.
+            if (request.userId.toLong() != uid) {
+                return@post call.respond(HttpStatusCode.Forbidden, "Cannot change another user's likes")
+            }
 
             try {
                 val result = newSuspendedTransaction {
-                    val uid = request.userId.toLong()
                     val alreadyLiked = TrackLikes.selectAll().where {
                         (TrackLikes.userId eq uid) and (TrackLikes.trackId eq trackId)
                     }.any()

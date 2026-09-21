@@ -2,6 +2,9 @@ package com.example.features.login
 
 import com.example.database.AuthSessions
 import com.example.database.Users
+import com.example.auth.PasswordHash
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.utils.sha256Hex
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -15,11 +18,25 @@ import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.lowerCase
 import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.update
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import java.util.*
 
 fun Application.configureLoginRouting() {
     routing {
+        post("/logout") {
+            val header = call.request.header(HttpHeaders.Authorization).orEmpty()
+            val token = header.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ")?.trim()
+            if (token.isNullOrEmpty()) {
+                call.respond(HttpStatusCode.Unauthorized)
+                return@post
+            }
+            val hash = sha256Hex(token)
+            val removed = newSuspendedTransaction {
+                AuthSessions.deleteWhere { AuthSessions.tokenHash eq hash }
+            }
+            call.respond(if (removed > 0) HttpStatusCode.NoContent else HttpStatusCode.Unauthorized)
+        }
         post("/login") {
             val receive = try {
                 call.receive<LoginReceiveRemote>()
@@ -54,16 +71,25 @@ fun Application.configureLoginRouting() {
                     return@post
                 }
 
-                if (user[Users.passwordHash] != sha256Hex(receive.password)) {
+                val storedHash = user[Users.passwordHash]
+                if (!withContext(Dispatchers.Default) { PasswordHash.verify(receive.password, storedHash) }) {
                     call.respond(HttpStatusCode.Unauthorized, "Invalid login or password")
                     return@post
                 }
 
                 val token = UUID.randomUUID().toString()
                 val userId = user[Users.id]
+                val upgradedHash = if (PasswordHash.needsUpgrade(storedHash)) {
+                    withContext(Dispatchers.Default) { PasswordHash.hash(receive.password) }
+                } else null
                 newSuspendedTransaction {
-                    AuthSessions.deleteWhere { AuthSessions.userId eq user[Users.id] }
-
+                    if (upgradedHash != null) {
+                        Users.update({ (Users.id eq userId) and (Users.passwordHash eq storedHash) }) {
+                            it[passwordHash] = upgradedHash
+                        }
+                    }
+                    // Each device keeps its own session. Signing in from the
+                    // browser must not revoke the Android player's session.
                     AuthSessions.insert {
                         it[AuthSessions.userId] = user[Users.id]
                         it[AuthSessions.tokenHash] = sha256Hex(token)

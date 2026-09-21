@@ -149,6 +149,9 @@ fun sendPushForStoredNotification(
                 body = body,
                 imageUrl = imageUrl,
                 data = data,
+                // The app owns this notification in foreground and background.
+                // A system FCM notification here races the polling fallback.
+                dataOnly = pushType == PUSH_TYPE_COLISTEN_INVITE,
             )
         } catch (e: Exception) {
             log.warn("FCM send failed for user {} token …{}: {}", recipientUserId, token.takeLast(8), e.message)

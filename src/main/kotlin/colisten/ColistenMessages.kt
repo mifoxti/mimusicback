@@ -8,6 +8,10 @@ import kotlinx.serialization.json.Json
 @Serializable
 data class ColistenClientMessage(
     val type: String,
+    val commandId: String? = null,
+    val senderSessionId: String? = null,
+    val senderSeq: Long? = null,
+    val expectedQueueRevision: Long? = null,
     val position: Double? = null,
     val playing: Boolean? = null,
     val trackId: Int? = null,
@@ -54,7 +58,24 @@ data class ColistenStateMessage(
     val stateVersion: Long = 0L,
     val wallClockMs: Long = 0L,
     val controlSeq: Long = 0L,
+    val queueRevision: Long = 0L,
+    val trackEpoch: Long = 0L,
+    val hostRecovering: Boolean = false,
+    val recoverUntilMs: Long? = null,
+    val serverTimeMs: Long = System.currentTimeMillis(),
 )
+
+@Serializable
+data class ColistenCommandAck(
+    val type: String = "command_ack",
+    val commandId: String? = null,
+    val status: String,
+    val stateVersion: Long = 0,
+    val state: RoomState? = null,
+    val serverTimeMs: Long = System.currentTimeMillis(),
+)
+
+fun ackToJson(ack: ColistenCommandAck): String = json.encodeToString(ack)
 
 private val json = Json { ignoreUnknownKeys = true }
 
@@ -91,5 +112,9 @@ fun stateToJson(state: RoomState): String =
             stateVersion = state.stateVersion,
             wallClockMs = state.wallClockMs,
             controlSeq = state.controlSeq,
+            queueRevision = state.queueRevision,
+            trackEpoch = state.trackEpoch,
+            hostRecovering = state.hostRecovering,
+            recoverUntilMs = state.recoverUntilMs,
         ),
     )

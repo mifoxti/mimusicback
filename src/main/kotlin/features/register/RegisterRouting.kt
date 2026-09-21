@@ -2,8 +2,11 @@ package com.example.features.register
 
 import com.example.database.AuthSessions
 import com.example.database.Users
+import com.example.auth.PasswordHash
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.utils.isInviteCodeAccepted
-import com.example.utils.redeemInviteKeyAfterRegister
+import com.example.utils.redeemInviteKeyInTransaction
 import com.example.utils.isValidEmail
 import com.example.utils.sha256Hex
 import io.ktor.http.*
@@ -76,10 +79,11 @@ fun Application.configureRegisterRouting() {
                     }
                 }
 
+                val passwordHash = withContext(Dispatchers.Default) { PasswordHash.hash(receive.password) }
                 val userId = newSuspendedTransaction {
-                    Users.insert {
+                    val uid = Users.insert {
                         it[Users.nickname] = receive.login.trim()
-                        it[Users.passwordHash] = sha256Hex(receive.password)
+                        it[Users.passwordHash] = passwordHash
                         it[Users.email] = email
                         it[Users.avatarStorageKey] = null
                         it[Users.bio] = null
@@ -87,6 +91,10 @@ fun Application.configureRegisterRouting() {
                         it[Users.updatedAt] = OffsetDateTime.now()
                         it[Users.isAdmin] = false
                     } get Users.id
+                    if (!redeemInviteKeyInTransaction(receive.inviteCode, uid)) {
+                        throw InviteKeyRedeemFailedException()
+                    }
+                    uid
                 }
 
                 val token = UUID.randomUUID().toString()
@@ -100,8 +108,6 @@ fun Application.configureRegisterRouting() {
                     }
                 }
 
-                redeemInviteKeyAfterRegister(receive.inviteCode, userId)
-
                 call.respond(
                     RegisterResponseRemote(
                         token = token,
@@ -110,6 +116,8 @@ fun Application.configureRegisterRouting() {
                         nickname = receive.login.trim(),
                     ),
                 )
+            } catch (_: InviteKeyRedeemFailedException) {
+                call.respond(HttpStatusCode.BadRequest, "Invite code already used or invalid")
             } catch (e: Exception) {
                 application.log.error("Registration failed", e)
                 call.respond(HttpStatusCode.InternalServerError, "Registration failed")

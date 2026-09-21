@@ -6,6 +6,12 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 @Serializable
 data class RoomState(
@@ -30,15 +36,25 @@ data class RoomState(
     val stateVersion: Long = 0L,
     val wallClockMs: Long = 0L,
     val controlSeq: Long = 0L,
+    val queueRevision: Long = 1L,
+    val trackEpoch: Long = 1L,
+    val hostRecovering: Boolean = false,
+    val recoverUntilMs: Long? = null,
+    val serverTimeMs: Long = System.currentTimeMillis(),
 )
 
 /** Участник комнаты: userId и функция отправки сообщения в его WebSocket. */
-data class RoomParticipant(val userId: Int, val send: suspend (String) -> Unit)
+data class RoomParticipant(val userId: Int, val send: suspend (String) -> Unit, val connectionId: String = UUID.randomUUID().toString())
 
 /**
  * In-memory хранилище комнат совместного прослушивания.
  */
 object ColistenRoomManager {
+    private val recoveryExecutor = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "colisten-host-recovery").apply { isDaemon = true }
+    }
+    private val recoveryTasks = ConcurrentHashMap<String, ScheduledFuture<*>>()
+    private const val HOST_RECOVERY_MS = 15_000L
     private val lock = ReentrantLock()
     private val rooms = mutableMapOf<String, MutableList<RoomParticipant>>()
     private val roomState = mutableMapOf<String, RoomState>()
@@ -47,6 +63,8 @@ object ColistenRoomManager {
     private val lastGuestCommandVersion = ConcurrentHashMap<String, Long>()
     private val lastGuestCommandState = ConcurrentHashMap<String, RoomState>()
     private val recentRemoteCommandAtMs = ConcurrentHashMap<String, Long>()
+    private val recentCommandIds = ConcurrentHashMap<String, Long>()
+    private val lastSenderSeq = ConcurrentHashMap<String, Long>()
     private const val GUEST_PRIORITY_WINDOW_MS = 2200L
     private const val REMOTE_COMMAND_DEDUPE_WINDOW_MS = 900L
 
@@ -103,7 +121,13 @@ object ColistenRoomManager {
         return id
     }
 
-    fun getState(roomId: String): RoomState? = roomState[roomId]
+    fun getState(roomId: String): RoomState? = lock.withLock { roomState[roomId] }
+
+    fun <T> serialized(block: () -> T): T = lock.withLock(block)
+
+    fun isCurrentConnection(roomId: String, userId: Int, connectionId: String): Boolean = lock.withLock {
+        rooms[roomId]?.any { it.userId == userId && it.connectionId == connectionId } == true
+    }
 
     fun listOpenRoomStates(): List<RoomState> = lock.withLock {
         roomState.values
@@ -137,21 +161,30 @@ object ColistenRoomManager {
         lastGuestCommandVersion.remove(roomId)
         lastGuestCommandState.remove(roomId)
         recentRemoteCommandAtMs.keys.removeIf { key -> key.startsWith("$roomId|") }
+        recoveryTasks.remove(roomId)?.cancel(false)
+        lastSenderSeq.keys.removeIf { it.startsWith("$roomId|") }
         userActiveRoom.filterValues { it == roomId }.keys.forEach { userActiveRoom.remove(it) }
     }
 
-    /** Атомарно обновить состояние (инкремент версии и метки времени). */
-    fun updateState(roomId: String, transform: (RoomState) -> RoomState): RoomState? {
+    /** Атомарно обновить состояние; изменения настроек сохраняют временную точку воспроизведения. */
+    fun updateState(roomId: String, resetPlaybackAnchor: Boolean = false, transform: (RoomState) -> RoomState): RoomState? {
         lock.withLock {
             val cur = roomState[roomId] ?: return null
             val transformed = transform(cur)
-            if (transformed == cur) {
+            if (transformed === cur || (transformed == cur && !resetPlaybackAnchor)) {
                 return cur
             }
             val now = System.currentTimeMillis()
+            val sameTrack = transformed.trackId == cur.trackId && transformed.trackKey == cur.trackKey
+            val preservePosition = !resetPlaybackAnchor && sameTrack && transformed.positionSeconds == cur.positionSeconds
+            val preserveAnchor = preservePosition && transformed.playing == cur.playing
             val next = transformed.copy(
+                positionSeconds = if (preservePosition && !preserveAnchor) advancePlaybackAnchorIfNeeded(cur, now).first else transformed.positionSeconds,
                 stateVersion = cur.stateVersion + 1,
-                wallClockMs = now,
+                wallClockMs = if (preserveAnchor) cur.wallClockMs else now,
+                queueRevision = cur.queueRevision + if (transformed.queueTrackIds != cur.queueTrackIds || transformed.queueTrackKeys != cur.queueTrackKeys) 1 else 0,
+                trackEpoch = cur.trackEpoch + if (!sameTrack) 1 else 0,
+                serverTimeMs = now,
             )
             roomState[roomId] = next
             return next
@@ -173,17 +206,17 @@ object ColistenRoomManager {
         if (!state.playing) return state.positionSeconds to state.wallClockMs
         val wallClock = state.wallClockMs
         if (wallClock <= 0L) return state.positionSeconds to now
-        val elapsedMs = (now - wallClock).coerceIn(0L, 30000L)
+        val elapsedMs = (now - wallClock).coerceAtLeast(0L)
         val nextPosition = state.positionSeconds + (elapsedMs / 1000.0)
         return nextPosition to now
     }
 
-    fun joinRoom(roomId: String, userId: Int, send: suspend (String) -> Unit): RoomState? {
+    fun joinRoom(roomId: String, userId: Int, connectionId: String = UUID.randomUUID().toString(), send: suspend (String) -> Unit): RoomState? {
         lock.withLock {
             val state = roomState[roomId] ?: return null
             val list = rooms.getOrPut(roomId) { mutableListOf() }
             list.removeAll { it.userId == userId }
-            list.add(RoomParticipant(userId, send))
+            list.add(RoomParticipant(userId, send, connectionId))
             val ids = (listOf(state.ownerId) + list.map { it.userId }).distinct()
             val now = System.currentTimeMillis()
             val (positionSeconds, wallClockMs) = advancePlaybackAnchorIfNeeded(state, now)
@@ -192,37 +225,74 @@ object ColistenRoomManager {
                 positionSeconds = positionSeconds,
                 stateVersion = state.stateVersion + 1,
                 wallClockMs = wallClockMs,
+                hostRecovering = if (userId == state.ownerId) false else state.hostRecovering,
+                recoverUntilMs = if (userId == state.ownerId) null else state.recoverUntilMs,
+                serverTimeMs = now,
             )
             roomState[roomId] = next
+            if (userId == state.ownerId) recoveryTasks.remove(roomId)?.cancel(false)
             userActiveRoom[userId] = roomId
             return next
         }
     }
 
-    /** Хост завершил комнату: уведомить гостей и удалить комнату с сервера. */
-    suspend fun dismissRoomAsOwner(roomId: String) {
-        val participantIds = lock.withLock {
-            val st = roomState[roomId] ?: return
-            val ids = (rooms[roomId]?.map { it.userId } ?: emptyList()).toMutableSet()
-            ids.add(st.ownerId)
-            ids.toList()
-        }
-        val payload = """{"type":"room_closed","roomId":"$roomId"}"""
-        broadcast(roomId, payload)
-        lock.withLock {
-            removeRoomLocked(roomId)
-        }
-        lock.withLock {
-            participantIds.forEach { uid ->
-                if (userActiveRoom[uid] == roomId) userActiveRoom.remove(uid)
-            }
-        }
-        println("[colisten] room dismissed by owner room=$roomId participants=${participantIds.size}")
+    /** Immutable administrative snapshot; does not expose WebSocket callbacks. */
+    fun listRoomStates(): List<RoomState> = lock.withLock {
+        roomState.values.sortedByDescending { it.wallClockMs }.toList()
     }
 
-    fun leaveRoom(roomId: String, userId: Int): RoomState? {
+    /** Temporary owner disconnect: preserve the room for reconnect, then close after 15s. */
+    fun markOwnerDisconnected(roomId: String, userId: Int, connectionId: String): RoomState? {
+        lock.withLock {
+            val state = roomState[roomId] ?: return null
+            if (state.ownerId != userId || rooms[roomId]?.none { it.userId == userId && it.connectionId == connectionId } != false) return null
+            val now = System.currentTimeMillis()
+            val next = state.copy(hostRecovering = true, recoverUntilMs = now + HOST_RECOVERY_MS, serverTimeMs = now, stateVersion = state.stateVersion + 1)
+            roomState[roomId] = next
+            recoveryTasks.remove(roomId)?.cancel(false)
+            recoveryTasks[roomId] = recoveryExecutor.schedule({
+                lock.withLock {
+                    val current = roomState[roomId]
+                    if (current != null && current.hostRecovering && (current.recoverUntilMs ?: 0L) <= System.currentTimeMillis()) removeRoomLocked(roomId)
+                }
+            }, HOST_RECOVERY_MS, TimeUnit.MILLISECONDS)
+            return next
+        }
+    }
+
+    fun acceptCommandOrdering(roomId: String, senderUserId: Int, msg: ColistenClientMessage): String = lock.withLock {
+        val session = msg.senderSessionId?.trim().orEmpty()
+        val seq = msg.senderSeq
+        // Older clients have neither field; preserve their transport support.
+        if (session.isBlank() && seq == null) return "accepted"
+        if (session.isBlank() || seq == null || seq < 0L) return "missing_ordering"
+        val key = "$roomId|$senderUserId|$session"
+        val previous = lastSenderSeq[key]
+        if (previous != null && seq <= previous) return if (seq == previous) "duplicate" else "out_of_order"
+        lastSenderSeq[key] = seq
+        "accepted"
+    }
+
+    /** Хост завершил комнату: уведомить гостей и удалить комнату с сервера. */
+    suspend fun dismissRoomAsOwner(roomId: String, connectionId: String? = null) {
+        val participants = lock.withLock {
+            val st = roomState[roomId] ?: return
+            if (connectionId != null && rooms[roomId]?.none { it.userId == st.ownerId && it.connectionId == connectionId } != false) return
+            val snapshot = rooms[roomId]?.toList() ?: emptyList()
+            removeRoomLocked(roomId)
+            snapshot
+        }
+        val payload = """{"type":"room_closed","roomId":"$roomId"}"""
+        for (participant in participants) {
+            try { withTimeoutOrNull(350) { participant.send(payload) } } catch (_: Exception) { }
+        }
+        println("[colisten] room dismissed by owner room=$roomId participants=${participants.size}")
+    }
+
+    fun leaveRoom(roomId: String, userId: Int, connectionId: String? = null): RoomState? {
         var out: RoomState? = null
         lock.withLock {
+            if (connectionId != null && rooms[roomId]?.none { it.userId == userId && it.connectionId == connectionId } != false) return null
             rooms[roomId]?.removeAll { it.userId == userId }
             val list = rooms[roomId]
             if (list == null) {
@@ -247,39 +317,26 @@ object ColistenRoomManager {
                 removeRoomLocked(roomId)
                 out = null
             }
-        }
-        if (userActiveRoom[userId] == roomId) {
-            userActiveRoom.remove(userId)
+            if (userActiveRoom[userId] == roomId) userActiveRoom.remove(userId)
         }
         return out
     }
 
     suspend fun broadcast(roomId: String, message: String) {
         val list = lock.withLock { rooms[roomId]?.toList() ?: emptyList() }
-        val failedUserIds = mutableSetOf<Int>()
-        for (p in list) {
-            val sent = try {
-                withTimeoutOrNull(350) {
-                    p.send(message)
-                    true
-                } == true
-            } catch (_: Exception) {
-                false
-            }
-            if (!sent) {
-                println("[colisten] broadcast failed room=$roomId user=${p.userId}; pruning participant")
-                failedUserIds.add(p.userId)
-            }
-        }
-        if (failedUserIds.isNotEmpty()) {
-            lock.withLock {
-                rooms[roomId]?.removeAll { it.userId in failedUserIds }
-            }
+        val results = coroutineScope { list.map { p -> async {
+            try { withTimeoutOrNull(350) { p.send(message); true } == true } catch (_: Exception) { false }
+        } }.awaitAll() }
+        val failedParticipants = list.zip(results).filter { !it.second }.map { it.first }
+        failedParticipants.forEach { println("[colisten] broadcast failed room=$roomId user=${it.userId}; pruning participant") }
+        for (participant in failedParticipants) {
+            // Owner lifecycle remains the responsibility of its WebSocket handler.
+            if (getState(roomId)?.ownerId != participant.userId) leaveRoom(roomId, participant.userId, participant.connectionId)
         }
     }
 
     fun getParticipants(roomId: String): List<RoomParticipant> =
-        rooms[roomId]?.toList() ?: emptyList()
+        lock.withLock { rooms[roomId]?.toList() ?: emptyList() }
 
     suspend fun sendToUser(roomId: String, userId: Int, message: String): Boolean {
         val participant = lock.withLock {
@@ -343,6 +400,14 @@ object ColistenRoomManager {
     }
 
     fun shouldAcceptRemoteCommand(roomId: String, senderUserId: Int, command: ColistenClientMessage): Boolean {
+        val commandId = command.commandId?.trim().orEmpty()
+        val now = System.currentTimeMillis()
+        if (commandId.isNotEmpty()) {
+            val identity = "$roomId|$senderUserId|$commandId"
+            if (recentCommandIds[identity]?.let { now - it <= 30_000L } == true) return false
+            recentCommandIds[identity] = now
+            recentCommandIds.entries.removeIf { now - it.value > 60_000L }
+        }
         val positionBucket = command.position
             ?.let { pos -> (pos * 2).toLong() } // 500ms buckets absorb WS/REST serialization noise.
             ?: -1L
@@ -358,7 +423,6 @@ object ColistenRoomManager {
             command.queueTrackIds?.joinToString(","),
             command.queueTrackKeys?.joinToString(","),
         ).joinToString("|")
-        val now = System.currentTimeMillis()
         val previous = recentRemoteCommandAtMs[key]
         if (previous != null && now - previous <= REMOTE_COMMAND_DEDUPE_WINDOW_MS) {
             println("[colisten] remote_command duplicate suppressed room=$roomId sender=$senderUserId")
@@ -371,7 +435,8 @@ object ColistenRoomManager {
 }
 
 fun applyHostStateMessage(roomId: String, msg: ColistenClientMessage, senderUserId: Int? = null): RoomState? =
-    ColistenRoomManager.updateState(roomId) { cur ->
+    ColistenRoomManager.updateState(roomId, resetPlaybackAnchor = msg.position != null &&
+        (senderUserId == null || senderUserId == ColistenRoomManager.getState(roomId)?.ownerId)) { cur ->
         val senderIsOwner = senderUserId == null || senderUserId == cur.ownerId
         val explicitAction = msg.explicitAction == true
         if (senderIsOwner &&
@@ -409,12 +474,19 @@ fun applyHostStateMessage(roomId: String, msg: ColistenClientMessage, senderUser
             )
             return@updateState cur
         }
-        val canPause = senderIsOwner
-        val canSeek = senderIsOwner
-        val canShuffle = senderIsOwner
-        val canRepeat = senderIsOwner
-        val canSkip = senderIsOwner
+        val canPause = senderIsOwner || !cur.controlPauseHostOnly
+        val canSeek = senderIsOwner || !cur.controlSeekHostOnly
+        val canShuffle = senderIsOwner || !cur.controlShuffleHostOnly
+        val canRepeat = senderIsOwner || !cur.controlRepeatHostOnly
+        val canSkip = senderIsOwner || !cur.controlSkipHostOnly
         val canEditPlaylist = senderIsOwner || !cur.controlPlaylistHostOnly
+        if (msg.expectedQueueRevision != null &&
+            (msg.queueTrackIds != null || msg.queueTrackKeys != null) &&
+            msg.expectedQueueRevision != cur.queueRevision
+        ) {
+            println("[colisten] queue revision conflict room=$roomId expected=${msg.expectedQueueRevision} actual=${cur.queueRevision}")
+            return@updateState cur
+        }
         val requestedQueueIds = msg.queueTrackIds
             ?.filter { id -> id > 0 }
             ?.distinct()
@@ -425,14 +497,14 @@ fun applyHostStateMessage(roomId: String, msg: ColistenClientMessage, senderUser
         val normalized = if (canEditPlaylist) requestedQueueIds ?: cur.queueTrackIds else cur.queueTrackIds
         val normalizedKeys = if (canEditPlaylist) requestedQueueKeys ?: cur.queueTrackKeys else cur.queueTrackKeys
         val nextTrackId = if (senderIsOwner) {
-            msg.trackId ?: normalized.firstOrNull() ?: cur.trackId
+            msg.trackId ?: cur.trackId
         } else if (canSkip) {
             msg.trackId ?: cur.trackId
         } else {
             cur.trackId
         }
         val nextTrackKey = if (senderIsOwner) {
-            msg.trackKey ?: normalizedKeys.firstOrNull() ?: cur.trackKey
+            msg.trackKey ?: cur.trackKey
         } else if (canSkip) {
             msg.trackKey ?: cur.trackKey
         } else {
@@ -486,11 +558,11 @@ fun buildRemoteGuestCommand(roomId: String, msg: ColistenClientMessage, senderUs
     if (senderUserId == cur.ownerId) return null
     if (senderUserId !in cur.participantIds) return null
 
-    val canPause = false
-    val canSeek = false
-    val canShuffle = false
-    val canRepeat = false
-    val canSkip = false
+    val canPause = !cur.controlPauseHostOnly
+    val canSeek = !cur.controlSeekHostOnly
+    val canShuffle = !cur.controlShuffleHostOnly
+    val canRepeat = !cur.controlRepeatHostOnly
+    val canSkip = !cur.controlSkipHostOnly
     val canEditPlaylist = !cur.controlPlaylistHostOnly
     val requestedQueueIds = msg.queueTrackIds
         ?.filter { id -> id > 0 }
@@ -512,6 +584,10 @@ fun buildRemoteGuestCommand(roomId: String, msg: ColistenClientMessage, senderUs
             (requestedTrackKey != null && requestedTrackKey != cur.trackKey))
     val command = ColistenClientMessage(
         type = "remote_command",
+        commandId = msg.commandId,
+        senderSessionId = msg.senderSessionId,
+        senderSeq = msg.senderSeq,
+        expectedQueueRevision = msg.expectedQueueRevision,
         position = if (canSeek || canPause || hasTrackChange) msg.position else null,
         playing = if (canPause || hasTrackChange) msg.playing else null,
         trackId = if (hasTrackChange) requestedTrackId else null,
