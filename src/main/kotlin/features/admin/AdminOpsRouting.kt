@@ -4,6 +4,7 @@ import com.example.config.uploadMaxBytes
 import com.example.config.androidReleasesDirectory
 import com.example.features.upload.receiveMultipartSingleFileToDisk
 import com.example.services.buildServerStatus
+import com.example.services.buildAdminLiveStatus
 import com.example.services.readAndroidManifestText
 import com.example.services.readDotEnvText
 import com.example.services.finalizeAndroidApkUpload
@@ -43,6 +44,32 @@ fun Application.configureAdminOpsRouting() {
                         otaApkReady = s.otaApkReady,
                         musicStoragePath = s.musicStoragePath,
                         fileStoragePath = s.fileStoragePath,
+                    ),
+                )
+            }
+
+            get("/live") {
+                if (!call.requireAdmin()) return@get
+                val live = buildAdminLiveStatus()
+                call.respond(
+                    AdminLiveStatusRemote(
+                        onlineUsers = live.onlineUsers.map {
+                            AdminLiveUserRemote(it.id, it.nickname, it.lastSeenAt, it.roomId)
+                        },
+                        rooms = live.rooms.map {
+                            AdminLiveRoomRemote(
+                                roomId = it.roomId,
+                                ownerId = it.ownerId,
+                                ownerNickname = it.ownerNickname,
+                                participants = it.participants,
+                                trackId = it.trackId,
+                                trackKey = it.trackKey,
+                                queueSize = it.queueSize,
+                                playing = it.playing,
+                                hostRecovering = it.hostRecovering,
+                                stateVersion = it.stateVersion,
+                            )
+                        },
                     ),
                 )
             }

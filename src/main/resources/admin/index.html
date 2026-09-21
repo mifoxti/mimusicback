@@ -5,216 +5,35 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MiMusic — модерация</title>
   <style>
-    :root {
-      --bg: #1a1418;
-      --card: #2a2228;
-      --border: #4a3d48;
-      --text: #f5eef2;
-      --muted: #b8a8b0;
-      --accent: #c98bb0;
-      --danger: #e57373;
-      --warn: #ffb74d;
-    }
+    :root { color-scheme: dark; --bg: #17131c; --surface: #211b27; --surface-raised: #29212f; --field: #18131d; --text: #f7eff4; --muted: #ac9eaf; --accent: #e4bbd1; --accent-ink: #321f30; --border: #ffffff14; --danger: #f18b9d; --warn: #f2be75; --success: #a8d8b0; font-family: Inter, "Segoe UI", system-ui, sans-serif; }
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, Segoe UI, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      min-height: 100vh;
-    }
-    header {
-      padding: 16px 20px;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    h1 { margin: 0; font-size: 1.25rem; font-weight: 600; }
-    .tabs {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      padding: 12px 20px;
-    }
-    .tabs button {
-      background: transparent;
-      border: 1px solid var(--border);
-      color: var(--text);
-      padding: 8px 14px;
-      border-radius: 999px;
-      cursor: pointer;
-      font-size: 0.9rem;
-    }
-    .tabs button.active {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #1a1418;
-    }
-    main { padding: 0 20px 40px; max-width: 1100px; margin: 0 auto; }
-    .login {
-      max-width: 360px;
-      margin: 80px auto;
-      padding: 24px;
-      background: var(--card);
-      border-radius: 16px;
-      border: 1px solid var(--border);
-    }
-    .login input, .card input, .card textarea, .notify-form input, .notify-form textarea {
-      width: 100%;
-      padding: 10px 12px;
-      margin: 8px 0 12px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: #1a1418;
-      color: var(--text);
-      font: inherit;
-    }
-    .card textarea { min-height: 72px; resize: vertical; }
-    .login button, .card button, header button, .notify-form button {
-      background: var(--accent);
-      color: #1a1418;
-      border: none;
-      padding: 10px 18px;
-      border-radius: 8px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    button.danger { background: var(--danger); color: #fff; }
-    button.ghost {
-      background: transparent;
-      color: var(--muted);
-      border: 1px solid var(--border);
-    }
-    button.small { padding: 6px 12px; font-size: 0.85rem; }
-    .grid { display: grid; gap: 16px; }
-    .card {
-      display: grid;
-      grid-template-columns: 96px 1fr auto;
-      gap: 16px;
-      align-items: start;
-      padding: 16px;
-      background: var(--card);
-      border-radius: 16px;
-      border: 1px solid var(--border);
-    }
-    .card.moderation { border-color: var(--warn); }
-    .card.thought-card { grid-template-columns: 1fr auto; }
-    .card img.cover {
-      width: 96px;
-      height: 96px;
-      object-fit: cover;
-      border-radius: 12px;
-      background: #1a1418;
-    }
-    .meta { font-size: 0.85rem; color: var(--muted); margin-bottom: 8px; }
-    .badge-ok {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 8px;
-      font-size: 0.75rem;
-      background: rgba(129, 199, 132, 0.2);
-      color: #a5d6a7;
-      margin-left: 6px;
-    }
-    .badge-warn {
-      display: inline-block;
-      background: rgba(255, 183, 77, 0.2);
-      color: var(--warn);
-      padding: 2px 8px;
-      border-radius: 6px;
-      font-size: 0.75rem;
-      margin-left: 6px;
-    }
-    label { font-size: 0.75rem; color: var(--muted); display: block; margin-top: 8px; }
-    .actions { display: flex; flex-direction: column; gap: 8px; min-width: 120px; }
-    .hidden { display: none !important; }
-    #status { padding: 8px 20px; color: var(--muted); font-size: 0.9rem; }
-    .check-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
-    .file-row { margin: 8px 0; }
-    .file-row input[type=file] { font-size: 0.8rem; color: var(--muted); max-width: 100%; }
-    .uploader-row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
-    .uploader-row input { flex: 1; min-width: 80px; margin: 0; }
-    .search-results {
-      font-size: 0.8rem;
-      color: var(--muted);
-      margin-bottom: 8px;
-    }
-    .search-results button {
-      background: transparent;
-      border: none;
-      color: var(--accent);
-      cursor: pointer;
-      padding: 0 4px;
-      text-decoration: underline;
-    }
-    .notify-form {
-      max-width: 560px;
-      padding: 20px;
-      background: var(--card);
-      border-radius: 16px;
-      border: 1px solid var(--border);
-    }
-    .hint { font-size: 0.8rem; color: var(--muted); margin: 0 0 12px; }
-    .key-code { font-family: ui-monospace, monospace; font-size: 0.95rem; letter-spacing: 0.04em; }
-    .invite-form { max-width: 560px; padding: 20px; background: var(--card); border-radius: 16px; border: 1px solid var(--border); margin-bottom: 20px; }
-    .invite-form .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
-    .invite-form .row input { flex: 1; min-width: 120px; margin: 0; }
-    .keys-list .card { grid-template-columns: 48px 1fr auto; }
-    .keys-list .card img.cover { width: 48px; height: 48px; border-radius: 50%; }
-    .preview-img { max-width: 120px; max-height: 120px; border-radius: 8px; margin: 8px 0; display: none; }
-    .ops-grid { display: grid; gap: 16px; max-width: 900px; }
-    .ops-card { padding: 16px; background: var(--card); border-radius: 16px; border: 1px solid var(--border); }
-    .ops-card h3 { margin: 0 0 12px; font-size: 1rem; }
-    .ops-console {
-      font-family: ui-monospace, monospace;
-      font-size: 0.8rem;
-      background: #120e12;
-      padding: 12px;
-      border-radius: 8px;
-      white-space: pre-wrap;
-      max-height: 200px;
-      overflow: auto;
-      color: #c8b8c0;
-    }
-    .ops-card textarea.code {
-      min-height: 160px;
-      font-family: ui-monospace, monospace;
-      font-size: 0.8rem;
-    }
-    .apk-progress { margin-top: 12px; }
-    .apk-progress.hidden { display: none; }
-    .apk-progress-track {
-      height: 10px;
-      background: #2a2228;
-      border-radius: 999px;
-      overflow: hidden;
-      border: 1px solid var(--border);
-    }
-    .apk-progress-bar {
-      height: 100%;
-      width: 0%;
-      background: linear-gradient(90deg, #7c4dff, #ce93d8);
-      transition: width 0.12s ease-out;
-    }
-    .apk-progress-label { margin: 8px 0 0; font-size: 0.85rem; color: var(--muted); }
-    .section-search { margin: 12px 0 16px; }
-    .section-search input { width: 100%; margin: 4px 0 0; }
-    details.collapsible-block {
-      margin-bottom: 16px;
-      padding: 12px 16px;
-      background: var(--card);
-      border-radius: 16px;
-      border: 1px solid var(--border);
-    }
-    details.collapsible-block summary {
-      cursor: pointer;
-      font-weight: 600;
-      list-style: none;
-    }
-    details.collapsible-block summary::-webkit-details-marker { display: none; }
-    .section-list { margin-top: 0; }
+    body { min-height: 100vh; margin: 0; background: radial-gradient(circle at 88% -12%, #5e3d5f66, transparent 30rem), var(--bg); color: var(--text); font-size: 14px; line-height: 1.5; }
+    button, input, textarea { font: inherit; } button { cursor: pointer; } button:disabled { cursor: default; opacity: .48; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    h1, h2, h3, p { margin: 0; } h1 { font-size: 1.25rem; font-weight: 650; letter-spacing: -.03em; } h2 { font-size: 1.15rem; letter-spacing: -.02em; } h3 { font-size: 1rem; }
+    header { width: min(1240px, calc(100% - 40px)); margin: 0 auto; min-height: 78px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--border); }
+    header h1::before { content: "MI"; display: inline-grid; place-items: center; width: 29px; height: 29px; margin-right: 10px; border-radius: 9px; background: linear-gradient(145deg, #f3cce0, #a35d88); color: #35202f; font-size: 9px; font-weight: 800; letter-spacing: .06em; vertical-align: 2px; }
+    .tabs { width: min(1240px, calc(100% - 40px)); margin: 0 auto; display: flex; gap: 4px; padding: 16px 0 10px; overflow-x: auto; scrollbar-width: none; } .tabs::-webkit-scrollbar { display: none; }
+    .tabs button { flex: 0 0 auto; border: 1px solid transparent; border-radius: 9px; padding: 8px 13px; color: var(--muted); background: transparent; font-size: .82rem; font-weight: 600; transition: color .15s, background .15s; }
+    .tabs button:hover { color: var(--text); background: #ffffff0a; } .tabs button.active { color: var(--accent); border-color: #e4bbd126; background: #e4bbd114; }
+    main { width: min(1240px, calc(100% - 40px)); margin: 0 auto; padding: 12px 0 56px; } #status { width: min(1240px, calc(100% - 40px)); min-height: 34px; margin: 0 auto; padding: 6px 0; color: var(--muted); font-size: .82rem; }
+    .login { width: min(400px, calc(100% - 32px)); margin: clamp(80px, 18vh, 180px) auto; padding: 32px; border: 1px solid var(--border); border-radius: 20px; background: linear-gradient(145deg, #2c2332, var(--surface)); box-shadow: 0 24px 80px #08060c80; }
+    .login::before { content: "MI MUSIC / ADMIN"; display: block; margin-bottom: 17px; color: var(--accent); font-size: 10px; font-weight: 750; letter-spacing: .18em; } .login h1 { font-size: 1.8rem; } .login .meta { margin-top: 8px; }
+    .login input, .card input, .card textarea, .notify-form input, .notify-form textarea, .invite-form input, .ops-card textarea, .section-search input { width: 100%; margin: 6px 0 13px; padding: 10px 12px; border: 1px solid #ffffff19; border-radius: 9px; background: var(--field); color: var(--text); } input::placeholder, textarea::placeholder { color: #847888; } input:hover, textarea:hover { border-color: #ffffff2b; } input:focus, textarea:focus { border-color: #e4bbd170; }
+    .card textarea, .ops-card textarea.code { min-height: 90px; resize: vertical; }
+    .login button, .card button, header button, .notify-form button, .invite-form button, .ops-card button { border: 1px solid transparent; border-radius: 9px; padding: 9px 14px; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: .82rem; box-shadow: 0 6px 18px #e4bbd11c; transition: transform .15s, filter .15s, background .15s; }
+    button:hover:not(:disabled) { filter: brightness(1.06); } button:active:not(:disabled) { transform: translateY(1px); } button.danger { background: #d9627926; color: #ffadba; border-color: #d9627944; box-shadow: none; } button.ghost { background: #ffffff06; color: var(--muted); border-color: var(--border); box-shadow: none; } button.ghost:hover { color: var(--text); background: #ffffff0d; } button.small { padding: 6px 10px; font-size: .75rem; }
+    .grid { display: grid; gap: 13px; } .card, .notify-form, .invite-form, .ops-card, details.collapsible-block { border: 1px solid var(--border); border-radius: 15px; background: linear-gradient(145deg, #ffffff06, transparent 50%), var(--surface); box-shadow: 0 12px 35px #0a070e20; }
+    .card { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 17px; align-items: start; padding: 17px; } .card:hover { border-color: #ffffff22; } .card.moderation { border-color: #f2be7580; box-shadow: inset 3px 0 var(--warn), 0 12px 35px #0a070e20; } .card.thought-card { grid-template-columns: minmax(0, 1fr) auto; }
+    .card img.cover { width: 96px; height: 96px; border-radius: 12px; object-fit: cover; background: #31263a; box-shadow: 0 6px 20px #0004; } .meta, .hint { color: var(--muted); font-size: .79rem; } .meta { margin-bottom: 8px; } .hint { margin: 0 0 13px; line-height: 1.55; } .badge-ok, .badge-warn { display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: 99px; font-size: .7rem; font-weight: 650; } .badge-ok { color: var(--success); background: #8fd09d20; } .badge-warn { color: var(--warn); background: #f2be7520; }
+    label { display: block; margin-top: 8px; color: var(--muted); font-size: .72rem; font-weight: 600; letter-spacing: .015em; } .actions { display: flex; flex-direction: column; gap: 7px; min-width: 128px; } .hidden { display: none !important; } .check-row { display: flex; align-items: center; gap: 8px; margin: 9px 0; } .check-row input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); } .file-row { margin: 8px 0; } .file-row input[type=file] { max-width: 100%; color: var(--muted); font-size: .78rem; } input[type=file]::file-selector-button { margin-right: 8px; border: 0; border-radius: 5px; padding: 5px 8px; background: #ffffff12; color: var(--text); }
+    .uploader-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; } .uploader-row input { flex: 1; min-width: 80px; margin: 0; } .search-results { margin-bottom: 8px; color: var(--muted); font-size: .8rem; } .search-results button { padding: 0 4px; border: 0; background: transparent; color: var(--accent); text-decoration: underline; }
+    .notify-form, .invite-form { max-width: 620px; padding: 23px; } .invite-form { margin-bottom: 20px; } .invite-form .row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; } .invite-form .row input { flex: 1; min-width: 120px; margin: 0; } .key-code { font-family: ui-monospace, Consolas, monospace; font-size: .93rem; letter-spacing: .04em; } .keys-list .card { grid-template-columns: 48px minmax(0, 1fr) auto; } .keys-list .card img.cover { width: 48px; height: 48px; border-radius: 50%; } .preview-img { display: none; max-width: 120px; max-height: 120px; margin: 8px 0; border-radius: 10px; }
+    .ops-grid { display: grid; max-width: 960px; gap: 13px; } .ops-card { padding: 20px; } .ops-card h3 { margin: 0 0 12px; } .ops-console { max-height: 220px; overflow: auto; padding: 13px; border: 1px solid #ffffff0d; border-radius: 10px; background: #120e17; color: #cbbdca; font-family: ui-monospace, Consolas, monospace; font-size: .78rem; white-space: pre-wrap; } .ops-card textarea.code { font-family: ui-monospace, Consolas, monospace; font-size: .78rem; }
+    .apk-progress { margin-top: 12px; } .apk-progress.hidden { display: none; } .apk-progress-track { height: 9px; overflow: hidden; border: 1px solid var(--border); border-radius: 99px; background: #161119; } .apk-progress-bar { width: 0%; height: 100%; background: linear-gradient(90deg, #b36d96, var(--accent)); transition: width .12s ease-out; } .apk-progress-label { margin: 8px 0 0; color: var(--muted); font-size: .8rem; }
+    .section-search { margin: 10px 0 15px; } .section-search input { margin: 5px 0 0; } details.collapsible-block { margin-bottom: 15px; padding: 14px 17px; } details.collapsible-block summary { cursor: pointer; list-style: none; font-weight: 650; } details.collapsible-block summary::-webkit-details-marker { display: none; } details.collapsible-block summary::after { content: "+"; float: right; color: var(--accent); font-size: 1.1rem; } details[open].collapsible-block summary::after { content: "−"; } .section-list { margin-top: 0; }
+    @media (max-width: 680px) { header, .tabs, main, #status { width: min(100% - 24px, 1240px); } header { min-height: 68px; } header h1 { font-size: 1.05rem; } header h1::before { width: 25px; height: 25px; margin-right: 7px; } .tabs { padding-top: 10px; padding-bottom: 7px; } main { padding-top: 9px; padding-bottom: 32px; } .card, .card.thought-card { grid-template-columns: 70px minmax(0, 1fr); gap: 12px; padding: 13px; } .card img.cover { width: 70px; height: 70px; } .card > .actions { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; min-width: 0; } .card > .actions button { flex: 1 1 110px; } .keys-list .card { grid-template-columns: 42px minmax(0, 1fr); } .keys-list .card img.cover { width: 42px; height: 42px; } .login { padding: 25px; margin-top: 15vh; } .notify-form, .invite-form, .ops-card { padding: 17px; } .invite-form .row > div { width: 100%; } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; } }
   </style>
 </head>
 <body>
@@ -283,6 +102,15 @@
           <h3>Состояние</h3>
           <pre id="opsStatus" class="ops-console">Загрузка…</pre>
           <button type="button" class="ghost small" id="opsStatusRefresh">Обновить</button>
+        </div>
+        <div class="ops-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div><h3 style="margin-bottom:4px">Сейчас в приложении</h3><p id="liveSummary" class="hint" style="margin:0">Загрузка…</p></div>
+            <button type="button" class="ghost small" id="liveRefresh">Обновить</button>
+          </div>
+          <div id="liveUsers" class="grid" style="margin-top:14px"></div>
+          <div style="display:flex;align-items:center;gap:10px;margin:22px 0 10px"><h3 style="margin:0">Совместное прослушивание</h3><span id="liveRoomsCount" class="badge-ok">0 комнат</span></div>
+          <div id="liveRooms" class="grid"></div>
         </div>
         <div class="ops-card">
           <h3>manifest.json (OTA)</h3>
@@ -619,7 +447,9 @@
         const res = await api('/invite-keys?limit=200&includeRevoked=' + revoked);
         const items = await parseJsonResponse(res);
         if (!Array.isArray(items)) throw new Error('Unexpected response');
-        statusEl.textContent = `Ключей: ${items.length}`;
+        const redeemed = items.filter((k) => k.redeemedAt).length;
+        const free = items.filter((k) => !k.redeemedAt && !k.revokedAt).length;
+        statusEl.textContent = `Ключей: ${items.length} · свободно: ${free} · использовано: ${redeemed} (статические BETA-коды в списке не учитываются)`;
         items.forEach((k) => {
           const el = document.createElement('div');
           el.className = 'card';
@@ -1081,12 +911,50 @@
         if (manRes.ok) {
           document.getElementById('opsManifest').value = man.content || '';
         }
+        loadLiveStatus();
       } catch (e) {
         statusEl2.textContent = 'Ошибка: ' + e.message;
       }
     }
 
     document.getElementById('opsStatusRefresh').onclick = () => loadServerOps();
+    document.getElementById('liveRefresh').onclick = () => loadLiveStatus();
+
+    async function loadLiveStatus() {
+      const summary = document.getElementById('liveSummary');
+      const users = document.getElementById('liveUsers');
+      const rooms = document.getElementById('liveRooms');
+      summary.textContent = 'Загрузка…';
+      try {
+        const res = await api('/ops/live');
+        const data = await parseJsonResponse(res);
+        if (!res.ok) throw new Error(data.error || 'Не удалось получить live-данные');
+        const online = Array.isArray(data.onlineUsers) ? data.onlineUsers : [];
+        const activeRooms = Array.isArray(data.rooms) ? data.rooms : [];
+        summary.textContent = `Онлайн: ${online.length} · обновляется вручную, порог активности 20 секунд`;
+        document.getElementById('liveRoomsCount').textContent = `${activeRooms.length} ${activeRooms.length === 1 ? 'комната' : 'комнат'}`;
+        users.innerHTML = online.length ? '' : '<p class="meta">Сейчас никто не отмечен онлайн.</p>';
+        online.forEach((u) => {
+          const el = document.createElement('div');
+          el.className = 'card thought-card';
+          el.innerHTML = `<div><strong>@${escapeHtml(u.nickname)}</strong><p class="meta" style="margin-top:5px">#${u.id} · активность ${escapeHtml(u.lastSeenAt)}${u.roomId ? ` · в комнате <code>${escapeHtml(u.roomId.slice(0, 8))}</code>` : ''}</p></div>`;
+          users.appendChild(el);
+        });
+        rooms.innerHTML = activeRooms.length ? '' : '<p class="meta">Активных комнат нет.</p>';
+        activeRooms.forEach((room) => {
+          const el = document.createElement('div');
+          el.className = 'card thought-card';
+          const state = room.hostRecovering ? 'хост переподключается' : room.playing ? 'играет' : 'на паузе';
+          const track = room.trackId ? `Трек #${room.trackId}` : room.trackKey ? room.trackKey : 'Трек не выбран';
+          el.innerHTML = `<div><strong>${escapeHtml(track)}</strong><p class="meta" style="margin-top:5px">Комната <code>${escapeHtml(room.roomId)}</code> · хост @${escapeHtml(room.ownerNickname)} · ${escapeHtml(state)}</p><p class="meta">Участники: ${room.participants.map(escapeHtml).join(', ') || '—'} · очередь: ${room.queueSize} · версия ${room.stateVersion}</p></div>`;
+          rooms.appendChild(el);
+        });
+      } catch (e) {
+        summary.textContent = 'Ошибка: ' + e.message;
+        users.innerHTML = '';
+        rooms.innerHTML = '';
+      }
+    }
 
     document.getElementById('opsManifestSave').onclick = async () => {
       const content = document.getElementById('opsManifest').value;

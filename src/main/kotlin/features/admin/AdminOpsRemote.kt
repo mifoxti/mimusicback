@@ -21,6 +21,34 @@ data class AdminServerStatusRemote(
 )
 
 @Serializable
+data class AdminLiveUserRemote(
+    val id: Long,
+    val nickname: String,
+    val lastSeenAt: String,
+    val roomId: String? = null,
+)
+
+@Serializable
+data class AdminLiveRoomRemote(
+    val roomId: String,
+    val ownerId: Int,
+    val ownerNickname: String,
+    val participants: List<String>,
+    val trackId: Int? = null,
+    val trackKey: String? = null,
+    val queueSize: Int,
+    val playing: Boolean,
+    val hostRecovering: Boolean,
+    val stateVersion: Long,
+)
+
+@Serializable
+data class AdminLiveStatusRemote(
+    val onlineUsers: List<AdminLiveUserRemote>,
+    val rooms: List<AdminLiveRoomRemote>,
+)
+
+@Serializable
 data class AdminTextFileRemote(
     val path: String,
     val content: String,

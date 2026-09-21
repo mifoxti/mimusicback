@@ -5,7 +5,11 @@ import com.example.config.getenv
 import com.example.database.Notifications
 import com.example.database.Tracks
 import com.example.database.Users
+import com.example.database.UserPresence
+import com.example.colisten.ColistenRoomManager
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.greaterEq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.selectAll
 import com.example.features.appupdate.AndroidReleaseManifest
 import com.example.features.appupdate.AndroidReleaseService
@@ -15,6 +19,7 @@ import org.jetbrains.exposed.sql.transactions.transaction
 import java.io.File
 import java.lang.management.ManagementFactory
 import java.time.Instant
+import java.time.OffsetDateTime
 
 private val opsJson = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
@@ -116,6 +121,21 @@ data class AdminServerStatus(
     val fileStoragePath: String,
 )
 
+data class AdminLiveUser(val id: Long, val nickname: String, val lastSeenAt: String, val roomId: String?)
+data class AdminLiveRoom(
+    val roomId: String,
+    val ownerId: Int,
+    val ownerNickname: String,
+    val participants: List<String>,
+    val trackId: Int?,
+    val trackKey: String?,
+    val queueSize: Int,
+    val playing: Boolean,
+    val hostRecovering: Boolean,
+    val stateVersion: Long,
+)
+data class AdminLiveStatus(val onlineUsers: List<AdminLiveUser>, val rooms: List<AdminLiveRoom>)
+
 @Volatile
 var serverStartedAt: Instant = Instant.now()
 
@@ -157,5 +177,42 @@ fun buildServerStatus(): AdminServerStatus {
         otaApkReady = ota?.apkReady == true,
         musicStoragePath = getenv("MUSIC_STORAGE_DIR") ?: "music_storage",
         fileStoragePath = getenv("FILE_STORAGE_ROOT") ?: "file_storage",
+    )
+}
+
+fun buildAdminLiveStatus(): AdminLiveStatus {
+    val rooms = ColistenRoomManager.listRoomStates()
+    val roomByUser = rooms.flatMap { state -> state.participantIds.map { it to state.roomId } }.toMap()
+    val names = transaction {
+        val ids = rooms.flatMap { listOf(it.ownerId) + it.participantIds }.distinct()
+        if (ids.isEmpty()) emptyMap() else Users.selectAll().where { Users.id inList ids.map(Int::toLong) }
+            .associate { it[Users.id].toInt() to it[Users.nickname] }
+    }
+    val online = transaction {
+        val threshold = OffsetDateTime.now().minusSeconds(20)
+        UserPresence.selectAll().where { UserPresence.lastSeenAt greaterEq threshold }
+            .mapNotNull { presence ->
+                val id = presence[UserPresence.userId]
+                val user = Users.selectAll().where { Users.id eq id }.singleOrNull() ?: return@mapNotNull null
+                AdminLiveUser(id, user[Users.nickname], presence[UserPresence.lastSeenAt].toString(), roomByUser[id.toInt()])
+            }
+            .sortedBy { it.nickname.lowercase() }
+    }
+    return AdminLiveStatus(
+        onlineUsers = online,
+        rooms = rooms.map { state ->
+            AdminLiveRoom(
+                roomId = state.roomId,
+                ownerId = state.ownerId,
+                ownerNickname = names[state.ownerId] ?: "#${state.ownerId}",
+                participants = state.participantIds.map { id -> names[id] ?: "#$id" },
+                trackId = state.trackId,
+                trackKey = state.trackKey,
+                queueSize = maxOf(state.queueTrackIds.size, state.queueTrackKeys.size),
+                playing = state.playing,
+                hostRecovering = state.hostRecovering,
+                stateVersion = state.stateVersion,
+            )
+        },
     )
 }
