@@ -51,6 +51,7 @@ data class OpenRoomSummaryRemote(
     val listenersCount: Int,
     val stateVersion: Long,
     val wallClockMs: Long,
+    val serverTimeMs: Long,
 )
 
 @Serializable
@@ -68,7 +69,19 @@ fun Application.configureColistenRouting() {
             val body = try {
                 call.receive<ColistenCreateRoomReceive>()
             } catch (_: Exception) {
-                ColistenCreateRoomReceive()
+                if (call.request.headers[HttpHeaders.ContentLength] == "0" || call.request.headers[HttpHeaders.ContentType] == null) {
+                    ColistenCreateRoomReceive()
+                } else {
+                    call.respond(HttpStatusCode.BadRequest, "Invalid body")
+                    return@post
+                }
+            }
+            if (!body.positionSeconds.isFinite() || body.positionSeconds < 0.0 ||
+                (body.trackId != null && body.trackId <= 0) || body.queueTrackKeys.size > 1000 ||
+                (body.trackId != null && serverTrackId(body.trackKey)?.let { it != body.trackId } == true) ||
+                body.queueTrackKeys.any { it.length > 2048 } || (body.trackKey?.length ?: 0) > 2048) {
+                call.respond(HttpStatusCode.BadRequest, "Invalid playback state")
+                return@post
             }
             val roomId = ColistenRoomManager.createRoom(
                 ownerId = userId,
@@ -80,11 +93,11 @@ fun Application.configureColistenRouting() {
                 playing = body.playing,
                 shuffleEnabled = body.shuffleEnabled,
                 repeatMode = body.repeatMode,
-                controlPauseHostOnly = true,
-                controlSeekHostOnly = true,
-                controlShuffleHostOnly = true,
-                controlRepeatHostOnly = true,
-                controlSkipHostOnly = true,
+                controlPauseHostOnly = body.controlPauseHostOnly,
+                controlSeekHostOnly = body.controlSeekHostOnly,
+                controlShuffleHostOnly = body.controlShuffleHostOnly,
+                controlRepeatHostOnly = body.controlRepeatHostOnly,
+                controlSkipHostOnly = body.controlSkipHostOnly,
                 controlPlaylistHostOnly = body.controlPlaylistHostOnly,
             )
             println(
@@ -102,12 +115,13 @@ fun Application.configureColistenRouting() {
                 call.respond(HttpStatusCode.BadRequest, "Missing roomId")
                 return@get
             }
-            val state = ColistenRoomManager.getState(roomId)
+            val state = ColistenRoomManager.snapshot(roomId)
             if (state == null) {
                 call.respond(HttpStatusCode.NotFound, "Room not found")
                 return@get
             }
-            if (!state.isOpen && requesterId != state.ownerId && requesterId !in state.participantIds) {
+            if (!state.isOpen && requesterId != state.ownerId && requesterId !in state.participantIds &&
+                !areColistenFriends(requesterId.toLong(), state.ownerId.toLong())) {
                 call.respond(HttpStatusCode.Forbidden, "Room is private")
                 return@get
             }
@@ -126,61 +140,51 @@ fun Application.configureColistenRouting() {
                 call.respond(HttpStatusCode.BadRequest, "Missing roomId")
                 return@post
             }
-            val state = ColistenRoomManager.getState(roomId)
-            if (state == null) {
-                call.respond(HttpStatusCode.NotFound, "Room not found")
-                return@post
-            }
-            if (state.ownerId != userId && userId !in state.participantIds) {
-                call.respond(HttpStatusCode.Forbidden, "Only room participants can update room state")
-                return@post
-            }
-            val body = try {
-                call.receive<ColistenClientMessage>()
-            } catch (_: Exception) {
+            val body = try { call.receive<ColistenClientMessage>() } catch (_: Exception) {
                 call.respond(HttpStatusCode.BadRequest, "Invalid body")
                 return@post
             }
-            if (body.type == "command" &&
-                ColistenRoomManager.acceptCommandOrdering(roomId, userId, body) != "accepted") {
-                call.respond(ColistenRoomManager.getState(roomId) ?: state)
+            val result = processColistenPlayback(roomId, userId, body)
+            when (result.status) {
+                "room_not_found" -> { call.respond(HttpStatusCode.NotFound, "Room not found"); return@post }
+                "forbidden" -> { call.respond(HttpStatusCode.Forbidden, "Only the host can publish host state"); return@post }
+                "invalid_type", "invalid_payload" -> { call.respond(HttpStatusCode.BadRequest, result.status); return@post }
+            }
+            if (result.remoteCommand != null) {
+                ColistenRoomManager.sendToUser(roomId, result.state!!.ownerId, clientMessageToJson(result.remoteCommand))
+            } else if (result.status == "applied" && result.state != null) {
+                ColistenRoomManager.broadcast(roomId, stateToJson(result.state))
+            }
+            // Preserve the mobile REST response shape, including on duplicate or
+            // conflicting retries. The WebSocket transport additionally sends ack.
+            call.respond(result.state ?: ColistenRoomManager.snapshot(roomId) ?: return@post)
+        }
+
+        post("/colisten/room/{roomId}/leave") {
+            val userId = call.currentUserId()?.toInt() ?: run {
+                call.respond(HttpStatusCode.Unauthorized, "Missing or invalid token")
                 return@post
             }
-            if (body.type == "command" && userId != state.ownerId) {
-                val command = buildRemoteGuestCommand(roomId, body, userId)
-                if (command == null) {
-                    call.respond(state)
-                    return@post
+            val roomId = call.parameters["roomId"] ?: run {
+                call.respond(HttpStatusCode.BadRequest, "Missing roomId")
+                return@post
+            }
+            val state = ColistenRoomManager.getState(roomId)
+            if (state == null) {
+                call.respond(HttpStatusCode.NoContent)
+                return@post
+            }
+            if (state.ownerId == userId) {
+                ColistenRoomManager.dismissRoomAsOwner(roomId)
+            } else if (userId in state.participantIds) {
+                ColistenRoomManager.leaveAndClose(roomId, userId)?.let {
+                    ColistenRoomManager.broadcast(roomId, stateToJson(it))
                 }
-                val sent = ColistenRoomManager.sendToUser(
-                    roomId,
-                    state.ownerId,
-                    clientMessageToJson(command),
-                )
-                println(
-                    "[colisten] REST remote_command room=$roomId sender=$userId owner=${state.ownerId} sent=$sent",
-                )
-                call.respond(state)
+            } else {
+                call.respond(HttpStatusCode.Forbidden, "Not a room participant")
                 return@post
             }
-            if (body.type == "command" &&
-                !ColistenRoomManager.shouldAcceptRemoteCommand(roomId, userId, body)) {
-                call.respond(state)
-                return@post
-            }
-            val updated = when (body.type) {
-                "command" -> applyHostStateMessage(roomId, body, userId)
-                else -> applyHostStateMessage(roomId, body, userId)
-            }
-            if (updated == null) {
-                call.respond(HttpStatusCode.NotFound, "Room not found")
-                return@post
-            }
-            println(
-                "[colisten] REST ${body.type} room=$roomId user=$userId v=${updated.stateVersion} trackId=${updated.trackId} trackKey=${updated.trackKey} pos=${updated.positionSeconds} playing=${updated.playing} shuffle=${updated.shuffleEnabled} repeat=${updated.repeatMode} queueKeys=${updated.queueTrackKeys}",
-            )
-            ColistenRoomManager.broadcast(roomId, stateToJson(updated))
-            call.respond(updated)
+            call.respond(HttpStatusCode.NoContent)
         }
 
         get("/colisten/rooms/open") {
@@ -226,6 +230,7 @@ fun Application.configureColistenRouting() {
                     listenersCount = s.participantIds.size,
                     stateVersion = s.stateVersion,
                     wallClockMs = s.wallClockMs,
+                    serverTimeMs = System.currentTimeMillis(),
                 )
             }
             call.respond(out)

@@ -9,6 +9,13 @@ import io.ktor.server.routing.*
 import io.ktor.server.testing.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.BeforeTest
+import com.example.database.AuthSessions
+import com.example.database.Users
+import org.jetbrains.exposed.sql.Database
+import org.jetbrains.exposed.sql.SchemaUtils
+import org.jetbrains.exposed.sql.transactions.transaction
+import java.util.UUID
 
 /**
  * Тесты API друзей без реальной БД:
@@ -19,6 +26,11 @@ import kotlin.test.assertEquals
  * можно поднять H2 in-memory в testApplication и создать пользователя + токен перед тестами.
  */
 class FriendsRoutingTest {
+    @BeforeTest
+    fun databaseForTokenLookup() {
+        Database.connect("jdbc:h2:mem:friends_${UUID.randomUUID()};MODE=PostgreSQL;DB_CLOSE_DELAY=-1", driver = "org.h2.Driver")
+        transaction { SchemaUtils.create(Users, AuthSessions) }
+    }
 
     private fun Application.testModule() {
         routing {

@@ -4,6 +4,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class ColistenMessagesTest {
 
@@ -40,5 +44,29 @@ class ColistenMessagesTest {
         assertEquals(true, json.contains("\"ownerId\":7"))
         assertEquals(true, json.contains("\"trackId\":3"))
         assertEquals(true, json.contains("\"playing\":false"))
+        assertEquals("state", Json.parseToJsonElement(json).jsonObject.getValue("type").jsonPrimitive.content)
+        assertTrue(json.contains("\"controlPauseHostOnly\":true"))
+        assertTrue(json.contains("\"shuffleEnabled\":false"))
+    }
+
+    @Test fun ackAlwaysIncludesItsDiscriminator() {
+        val json = Json.parseToJsonElement(ackToJson(ColistenCommandAck(status = "duplicate"))).jsonObject
+        assertEquals("command_ack", json.getValue("type").jsonPrimitive.content)
+    }
+
+    @Test fun legacyMobileMessagesAndUnknownFieldsRemainAccepted() {
+        val snapshot = parseClientMessage("""{"type":"host_state","position":12.5,"playing":true,"queueTrackKeys":["srv:1"],"futureField":"ignored"}""")!!
+        assertNull(snapshot.senderSessionId)
+        assertNull(snapshot.senderSeq)
+        assertEquals(listOf("srv:1"), snapshot.queueTrackKeys)
+        val guest = parseClientMessage("""{"type":"command","playing":false,"position":7.5}""")!!
+        assertEquals(false, guest.playing)
+        assertNull(guest.trackId)
+    }
+
+    @Test fun serializedSnapshotUsesTimeOfResponse() {
+        val encoded = stateToJson(RoomState(roomId = "clock", ownerId = 1, serverTimeMs = 1L))
+        val time = Json.parseToJsonElement(encoded).jsonObject.getValue("serverTimeMs").jsonPrimitive.content.toLong()
+        assertTrue(time > 1L)
     }
 }

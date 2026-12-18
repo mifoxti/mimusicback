@@ -31,6 +31,7 @@ data class ColistenClientMessage(
     val controlSkipHostOnly: Boolean? = null,
     val controlPlaylistHostOnly: Boolean? = null,
     val targetUserId: Int? = null,
+    val clientTimeMs: Long? = null,
 )
 
 /** Сообщение состояния комнаты от сервера. */
@@ -77,7 +78,18 @@ data class ColistenCommandAck(
 
 fun ackToJson(ack: ColistenCommandAck): String = json.encodeToString(ack)
 
-private val json = Json { ignoreUnknownKeys = true }
+// The WebSocket protocol is consumed by non-Kotlin clients as well: discriminators
+// and false/empty capability values must never disappear as serialization defaults.
+private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+@Serializable
+data class ColistenPong(
+    val type: String = "pong",
+    val clientTimeMs: Long? = null,
+    val serverTimeMs: Long = System.currentTimeMillis(),
+)
+
+fun pongToJson(clientTimeMs: Long?): String = json.encodeToString(ColistenPong(clientTimeMs = clientTimeMs))
 
 fun parseClientMessage(raw: String): ColistenClientMessage? = try {
     json.decodeFromString<ColistenClientMessage>(raw)
@@ -116,5 +128,6 @@ fun stateToJson(state: RoomState): String =
             trackEpoch = state.trackEpoch,
             hostRecovering = state.hostRecovering,
             recoverUntilMs = state.recoverUntilMs,
+            serverTimeMs = System.currentTimeMillis(),
         ),
     )
