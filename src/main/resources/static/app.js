@@ -1,4 +1,6 @@
-// The session token is restored only for the current browser tab.
+import {ColistenClient, RoomPlayback, canControl} from './colisten.js';
+import {RequestCache} from './request-cache.js';
+// The session token and active room are restored only for the current browser tab.
 const $ = (id) => document.getElementById(id);
 const paths = {
   home: '<path d="m3 10 9-7 9 7v10H3Z"/><path d="M9 20v-7h6v7"/>',
@@ -29,9 +31,11 @@ const clock = (s) => { const n = Math.max(0, Math.floor(Number(s) || 0)); return
 const pluralRules = new Intl.PluralRules('ru');
 const trackCount = (count) => `${count} ${pluralRules.select(count) === 'one' ? 'трек' : pluralRules.select(count) === 'few' ? 'трека' : 'треков'}`;
 const audio = $('audio');
-const state = { user: null, token: sessionStorage.getItem('mimusic_web_session') || '', authVersion: 0, liked: new Set(), playlists: [], tracks: new Map(), visible: [], queue: [], index: -1, repeat: 0, shuffle: false, view: 'home', viewVersion: 0, playVersion: 0, playlist: null, room: null, roomSocket: null, roomSeq: 0, roomCards: [], paletteEnabled: localStorage.getItem('mimusic-web-palette') !== 'off' };
+const state = { user: null, token: sessionStorage.getItem('mimusic_web_session') || '', authVersion: 0, liked: new Set(), playlists: [], tracks: new Map(), visible: [], queue: [], index: -1, repeat: 0, shuffle: false, view: 'home', viewVersion: 0, playVersion: 0, playlist: null, room: null, roomCards: [], roomStatus:'idle', roomBlocked:false, paletteEnabled: localStorage.getItem('mimusic-web-palette') !== 'off' };
 let viewRequest, searchTimer, toastTimer, roomProgressTimer, fullPlayerTimer, paletteAnimation, dialogVersion = 0, playlistRemovalPending = false;
 const pendingLikes = new Set();
+const apiCache = new RequestCache();
+let apiRevision = 0;
 const current = () => state.queue[state.index];
 const normalize = (track) => {
   const id = Number(track.id ?? track.trackId);
@@ -41,7 +45,7 @@ const normalize = (track) => {
   return value;
 };
 const normalizeList = (data) => Array.isArray(data) ? data.map(normalize).filter(Boolean) : [];
-const cover = (track, extra = '') => `<span class="cover-art ${extra}">${icon('music')}<img src="/tracks/${track.id}/cover" alt="" loading="lazy" decoding="async"></span>`;
+const cover = (track, extra = '',size=256) => `<span class="cover-art ${extra}">${icon('music')}<img src="/tracks/${track.id}/cover?size=${size}" alt="" loading="lazy" decoding="async"></span>`;
 // A failed cover keeps the CSS artwork underneath, without an inline handler.
 document.addEventListener('error', (event) => { if (event.target instanceof HTMLImageElement) event.target.hidden = true; }, true);
 
@@ -50,11 +54,18 @@ function toast(message) {
   toastTimer = setTimeout(() => { $('toast').hidden = true; }, 5000);
 }
 function resetAccount() {
+  apiCache.clear();apiRevision++;
+  void leaveRoom();
   state.authVersion++; state.token = ''; state.user = null; state.liked.clear(); state.playlists = [];
-  sessionStorage.removeItem('mimusic_web_session'); leaveRoom();
+  sessionStorage.removeItem('mimusic_web_session');
   renderAccount(); updateLikes();
+  void renderView();
 }
-async function api(path, {method = 'GET', body, signal, token = state.token} = {}) {
+async function api(path, {method = 'GET', body, signal, token = state.token, cacheMs=0} = {}) {
+  if(signal?.aborted)throw new DOMException('Navigation cancelled','AbortError');
+  if(method!=='GET'){apiCache.clear();apiRevision++;}
+  const revision=apiRevision;
+  if(method==='GET'&&cacheMs>0){const cached=apiCache.get(token,path);if(cached!==undefined)return cached;}
   const controller = new AbortController();
   const abort = () => controller.abort();
   if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once:true});
@@ -67,10 +78,13 @@ async function api(path, {method = 'GET', body, signal, token = state.token} = {
     if (!response.ok) {
       if (response.status === 401 && token && token === state.token) { resetAccount(); toast('Сеанс завершён. Войдите снова.'); }
       const messages = {400:'Проверьте введённые данные.',401:'Неверный логин или пароль, либо сеанс завершён.',403:'У вас нет доступа к этому действию.',404:'Запись не найдена.',409:'Такая запись уже существует.',413:'Файл слишком большой для сервера.',415:'Этот формат файла не поддерживается.',429:'Слишком много запросов. Попробуйте немного позже.'};
-      throw new Error(messages[response.status] || 'Сервер временно недоступен. Попробуйте ещё раз.');
+      let detail='';if([400,409,413,415,429,503].includes(response.status)){const text=await response.text();if(text.length<400&&!/[<>]/.test(text))detail=text;}
+      const error = new Error(detail || messages[response.status] || 'Сервер временно недоступен. Попробуйте ещё раз.'); error.status = response.status; throw error;
     }
     if (response.status === 204) return null;
-    const text = await response.text(); return text ? JSON.parse(text) : null;
+    const text = await response.text();const data=text?JSON.parse(text):null;
+    if(method==='GET'&&cacheMs>0&&revision===apiRevision)apiCache.set(token,path,data,cacheMs);
+    return data;
   } catch (error) {
     if (signal?.aborted) throw new DOMException('Navigation cancelled', 'AbortError');
     if (error.name === 'AbortError') throw new Error('Сервер не ответил вовремя. Попробуйте ещё раз.');
@@ -81,13 +95,13 @@ async function api(path, {method = 'GET', body, signal, token = state.token} = {
 const empty = (title, message, action = '') => `<div class="empty-state">${icon('music')}<h2>${esc(title)}</h2><p>${esc(message)}</p>${action}</div>`;
 const loginRequired = () => empty('Ваша музыка ждёт', 'Войдите в аккаунт MiMusic, чтобы открыть любимые треки и плейлисты.', '<button class="button" data-action="login">Войти в MiMusic</button>');
 const likeButton = (track) => `<button class="icon-button like-button" data-action="like" data-id="${track.id}" aria-pressed="${state.liked.has(track.id)}" aria-label="${state.liked.has(track.id) ? 'Убрать из избранного' : 'В избранное'}: ${esc(track.title)}">${icon('heart')}</button>`;
-const moreButton = (track) => `<button class="icon-button" data-action="add" data-id="${track.id}" aria-label="Добавить в плейлист: ${esc(track.title)}">${icon('plus')}</button>`;
+const moreButton = (track) => `<button class="icon-button" data-action="add" data-id="${track.id}" aria-label="Добавить: ${esc(track.title)}">${icon('plus')}</button>`;
 function tiles(tracks) {
   return `<div class="track-grid">${tracks.map((track) => `<article class="track-tile ${current()?.id === track.id ? 'is-current' : ''}" data-track="${track.id}"><div class="tile-cover"><button class="tile-play" data-action="play" data-id="${track.id}" aria-label="Слушать ${esc(track.title)}">${cover(track)}<span class="tile-overlay">${icon('play')}</span></button></div><button class="tile-title" data-action="play" data-id="${track.id}">${esc(track.title)}</button><div class="tile-sub"><p class="tile-artist">${esc(track.artist)}</p>${likeButton(track)}</div></article>`).join('')}</div>`;
 }
-function rows(tracks, editable = false) {
+function rows(tracks, editable = false, startIndex = 0, pageSize = 100) {
   if (!tracks.length) return empty('Пока ничего нет', 'Здесь появятся добавленные треки.');
-  return `<div class="track-table">${tracks.map((track, index) => `<div class="track-row ${current()?.id === track.id ? 'is-current' : ''}" data-track="${track.id}"><button class="row-play" data-action="play" data-id="${track.id}" aria-label="Слушать ${esc(track.title)}">${index + 1}</button>${cover(track)}<div style="min-width:0"><button class="row-title" data-action="play" data-id="${track.id}">${esc(track.title)}</button><p class="row-subtitle">${esc(track.artist)}</p></div><span class="row-artist">${esc(track.artist)}</span><span class="row-duration">${track.duration ? clock(track.duration) : '—'}</span>${likeButton(track)}${editable ? `<button class="icon-button" data-action="remove" data-id="${track.id}" aria-label="Убрать из плейлиста: ${esc(track.title)}">${icon('close')}</button>` : moreButton(track)}</div>`).join('')}</div>`;
+  return `<div class="track-table">${tracks.slice(0,pageSize).map((track, index) => `<div class="track-row ${current()?.id === track.id ? 'is-current' : ''}" data-track="${track.id}"><button class="row-play" data-action="play" data-id="${track.id}" aria-label="Слушать ${esc(track.title)}">${startIndex + index + 1}</button>${cover(track)}<div style="min-width:0"><button class="row-title" data-action="play" data-id="${track.id}">${esc(track.title)}</button><p class="row-subtitle">${esc(track.artist)}</p></div><span class="row-artist">${esc(track.artist)}</span><span class="row-duration">${track.duration ? clock(track.duration) : '—'}</span>${likeButton(track)}${editable ? `<button class="icon-button" data-action="remove" data-id="${track.id}" aria-label="Убрать из плейлиста: ${esc(track.title)}">${icon('close')}</button>` : moreButton(track)}</div>`).join('')}</div>${tracks.length>pageSize?`<button class="button secondary" data-action="rows-more" data-row-count="${startIndex + pageSize}" data-editable="${editable}">Показать ещё</button>`:''}`;
 }
 function playlistCards(playlists) {
   return `<div class="playlist-grid">${playlists.map((p) => `<a href="#playlist/${p.id}" class="playlist-card"><div class="playlist-symbol">${icon('library')}</div><div><strong>${esc(p.title || 'Без названия')}</strong><p>${trackCount(Number(p.trackCount) || 0)}${p.ownerNickname ? ' · ' + esc(p.ownerNickname) : ''}</p></div></a>`).join('')}</div>`;
@@ -99,6 +113,22 @@ function renderAccount() {
   $('accountAvatar').innerHTML = state.user ? `<img src="/users/${state.user.id}/avatar?v=${state.authVersion}" alt="">` : icon('user');
   $('sidebarPlaylists').innerHTML = state.user ? state.playlists.length ? state.playlists.slice(0,10).map((p) => `<a href="#playlist/${p.id}">${esc(p.title)}</a>`).join('') : '<p class="muted">Первая подборка начинается с любимого трека.</p>' : '<p class="muted">Войдите, чтобы увидеть свои подборки.</p>';
 }
+function showMoreRows(button) {
+  const offset = Number(button.dataset.rowCount);
+  const table = button.previousElementSibling;
+  if (!table?.classList.contains('track-table') || !Number.isSafeInteger(offset)) return;
+  const batch = state.visible.slice(offset, offset + 100);
+  if (!batch.length) { button.remove(); return; }
+  const template = document.createElement('template');
+  template.innerHTML = rows(batch, button.dataset.editable === 'true', offset);
+  table.append(...template.content.querySelector('.track-table').children);
+  const count = offset + batch.length;
+  if (count >= state.visible.length) button.remove();
+  else button.dataset.rowCount = String(count);
+  updateLikes();
+  paintPlayback();
+}
+
 function route() { return location.hash.slice(1) || 'home'; }
 async function renderView() {
   clearInterval(roomProgressTimer); roomProgressTimer = null;
@@ -112,7 +142,7 @@ async function renderView() {
   if (base === 'search' && $('searchInput').value !== q) $('searchInput').value = q;
   $('content').setAttribute('aria-busy','true');
   $('content').innerHTML = '<div class="loading-state"><span class="spinner"></span><p>Загружаем музыку…</p></div>';
-  const request = (url) => api(url,{signal});
+  const request = (url) => api(url,{signal,cacheMs:url.startsWith('/colisten')?0:15000});
   try {
     let html = ''; let visible = [];
     if (base === 'home') {
@@ -154,7 +184,7 @@ async function renderView() {
       state.playlist = playlist; visible = normalizeList(playlist.tracks);
       const own = Number(playlist.ownerUserId) === state.user?.id;
       html = intro(playlist.title || 'Без названия', `${playlist.ownerNickname || 'MiMusic'} · ${trackCount(visible.length)} · ${playlist.isPublic ? 'Публичный' : 'Личный'} плейлист`, 'ПЛЕЙЛИСТ');
-      html += `<div class="playlist-actions">${visible.length ? `<button class="button" data-action="play" data-id="${visible[0].id}">${icon('play')}Слушать</button>` : ''}${own ? '<button class="button secondary" data-action="edit-playlist">Редактировать</button>' : ''}<a class="button secondary" href="#search">Найти музыку</a></div>${rows(visible,own)}`;
+      html += `<div class="playlist-actions">${visible.length ? `<button class="button" data-action="play" data-id="${visible[0].id}">${icon('play')}Слушать</button>` : ''}${visible.length ? '<button class="button secondary" data-action="queue-playlist">В очередь</button>' : ''}${own ? '<button class="button secondary" data-action="edit-playlist">Редактировать</button>' : ''}<a class="button secondary" href="#search">Найти музыку</a></div>${rows(visible,own)}`;
     } else if (base === 'profile') {
       if (!state.user) html = loginRequired();
       else {
@@ -171,17 +201,18 @@ async function renderView() {
       }
     } else if (base === 'rooms' || (base === 'room' && /^room\/.+/.test(view))) {
       if (!state.user) html = loginRequired(); else {
-        const rooms = await request('/colisten/rooms/open'); state.roomCards = rooms;
+        const rooms = (await request('/colisten/rooms/open')).filter(item=>item.roomId!==roomClient.roomId); state.roomCards = rooms;
         html = intro('Слушаем вместе','Открытые комнаты и общая музыка в одном ритме.', 'COLISTEN');
-        html += `<div class="playlist-actions"><button class="button" data-action="create-room">${icon('rooms')}Создать открытую комнату</button>${state.room ? '<button class="button secondary" data-action="leave-room">Выйти из комнаты</button>' : ''}</div>`;
-        html += `<div class="room-grid">${rooms.length ? rooms.map((room)=>{const position=Number(room.positionSeconds)||0;return `<article class="room-card"><span class="room-wave room-cover">${room.trackId?`<img src="/tracks/${room.trackId}/cover" alt="">`:icon('music')}<i data-room-progress data-duration="${Number(room.durationSeconds)||0}" data-position="${position}" data-playing="${Boolean(room.playing)}" data-received-at="${Number(room.wallClockMs)||Date.now()}"></i></span><div><p class="eyebrow">@${esc(room.ownerNickname)} · ${room.listenersCount} слушают</p><h2>${esc(room.trackTitle || 'Музыка скоро начнётся')}</h2><p>${esc(room.trackArtist || 'Комната ждёт первый трек')} · ${room.playing ? 'играет' : 'на паузе'}</p></div><button class="button secondary" data-action="join-room" data-room="${esc(room.roomId)}">Присоединиться</button></article>`}).join('') : empty('Открытых комнат пока нет','Создайте первую комнату — друзья смогут подключиться сразу.')}</div>`;
+        html += `<div class="playlist-actions"><button class="button" data-action="create-room" ${roomClient.active?'hidden':''}>${icon('rooms')}Создать комнату</button></div><div id="roomSession" class="room-session" aria-live="polite">${roomSessionHtml()}</div>`;
+        html += `<div class="room-grid">${rooms.length ? rooms.map((room)=>{const position=(Number(room.positionSeconds)||0)+(room.playing?Math.max(0,(Number(room.serverTimeMs)||Number(room.wallClockMs))-(Number(room.wallClockMs)||Number(room.serverTimeMs)))/1000:0);return `<article class="room-card"><span class="room-wave room-cover">${room.trackId?`<img src="/tracks/${room.trackId}/cover?size=256" alt="">`:icon('music')}<i data-room-progress data-duration="${Number(room.durationSeconds)||0}" data-position="${position}" data-playing="${Boolean(room.playing)}" data-received-at="${Date.now()}"></i></span><div><p class="eyebrow">@${esc(room.ownerNickname)} · ${room.listenersCount} слушают</p><h2>${esc(room.trackTitle || 'Музыка скоро начнётся')}</h2><p>${esc(room.trackArtist || 'Комната ждёт первый трек')} · ${room.playing ? 'играет' : 'на паузе'}</p></div><button class="button secondary" data-action="join-room" data-room="${esc(room.roomId)}">Присоединиться</button></article>`}).join('') : roomClient.active ? '' : empty('Открытых комнат пока нет','Создайте комнату или дождитесь приглашения.')}</div>`;
       }
     } else if (base === 'settings') {
       html = intro('Настройки сайта','Только то, что влияет на ощущение от музыки.', 'ВЕБ-ПЛЕЕР');
       html += `<div class="settings-card"><div><strong>Цвета от обложки</strong><p>Мягко меняет палитру сайта, когда начинается новый трек.</p></div><button class="chip ${state.paletteEnabled?'active':''}" data-action="palette-toggle" aria-pressed="${state.paletteEnabled}">${state.paletteEnabled?'Включено':'Выключено'}</button></div>`;
     } else html = empty('Такой страницы нет','Вернитесь в каталог и выберите музыку.','<a class="button" href="#home">На главную</a>');
     if (version !== state.viewVersion) return;
-    state.visible = visible; $('content').innerHTML = html; updateLikes(); syncRoomCardProgress(base);
+    state.visible = visible; $('content').innerHTML = html; updateLikes(); syncRoomCardProgress(base); paintPlayback();
+    if (base === 'room') { const roomId = decodeURIComponent(view.split('/')[1] || ''); if (roomId && roomClient.roomId !== roomId) void joinRoom(roomId).catch(error=>toast(error.message)); }
     document.title = base === 'home' ? 'MiMusic — музыка рядом' : `${$('content').querySelector('h1')?.textContent || 'MiMusic'} — MiMusic`;
   } catch (error) {
     if (version !== state.viewVersion || error.name === 'AbortError') return;
@@ -311,49 +342,73 @@ function paintPlayback() {
   $('playPause').innerHTML=icon(active?'pause':'play');$('playPause').setAttribute('aria-label',active?'Пауза':'Воспроизвести');
   $('fullPlayPause').innerHTML=icon(active?'pause':'play');$('fullPlayPause').setAttribute('aria-label',active?'Пауза':'Воспроизвести');
   for(const id of ['playPause','previous','next','fullPlayPause','fullPrevious','fullNext','fullShuffle','fullRepeat','fullQueue','fullMute','fullVolume'])$(id).disabled=!track;
+  for (const id of ['playPause','fullPlayPause']) $(id).disabled = !track || (!state.roomBlocked && !mayControl('pause'));
+  for (const id of ['previous','next','fullPrevious','fullNext']) $(id).disabled = !track || !mayControl('skip');
+  for (const id of ['shuffle','queueShuffle','fullShuffle']) $(id).disabled = !track || !mayControl('shuffle');
+  for (const id of ['repeat','queueRepeat','fullRepeat']) $(id).disabled = !track || !mayControl('repeat');
   document.querySelectorAll('[data-track]').forEach((el)=>el.classList.toggle('is-current',Number(el.dataset.track)===track?.id));
   if('mediaSession' in navigator)navigator.mediaSession.playbackState=track?(active?'playing':'paused'):'none';
 }
 async function joinRoom(roomId) {
   if (!state.user) return authDialog();
-  leaveRoom();
-  const room = await api(`/colisten/room/${encodeURIComponent(roomId)}`);
-  state.room = room;
-  await applyRoomSnapshot(room);
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(`${proto}//${location.host}/ws/room/${encodeURIComponent(roomId)}?token=${encodeURIComponent(state.token)}`);
-  state.roomSocket = socket;
-  socket.onmessage = async (event) => {
-    let incoming; try { incoming = JSON.parse(event.data); } catch { return; }
-    const snapshot = incoming.type === 'state' ? incoming : incoming.state;
-    if (!snapshot?.roomId) return;
-    await applyRoomSnapshot(snapshot);
-  };
-  socket.onclose = () => { if (state.roomSocket === socket) { state.roomSocket = null; state.room = null; toast('Комната совместного прослушивания закрыта.'); } };
-  toast('Вы в комнате совместного прослушивания.');
+  await roomClient.join(roomId);
 }
-async function applyRoomSnapshot(snapshot) {
-  state.room = snapshot;
-  if (!snapshot.trackId) { paintTrack(); return; }
-  let track = state.tracks.get(snapshot.trackId);
-  if (!track) { try { track = normalize(await api(`/tracks/${snapshot.trackId}`)); } catch { toast('Не удалось загрузить трек комнаты.'); return; } }
-  const target = Math.max(0, Number(snapshot.positionSeconds) || 0);
-  if (snapshot.trackId !== current()?.id) {
-    state.queue = [track]; state.index = 0; audio.src = `/tracks/${track.id}/stream`; audio.load();
-    await Promise.race([
-      new Promise((resolve) => audio.addEventListener('loadedmetadata', resolve, {once:true})),
-      new Promise((resolve) => audio.addEventListener('error', resolve, {once:true})),
-      new Promise((resolve) => setTimeout(resolve, 4000)),
-    ]);
-    audio.currentTime = target; paintTrack();
-  } else if (Math.abs(audio.currentTime - target) > 1.2) {
-    audio.currentTime = target;
+function playbackState() {
+  return {trackId:current()?.id || null,trackKey:current()?`srv:${current().id}`:null,queueTrackIds:state.queue.map(track=>track.id),queueTrackKeys:state.queue.map(track=>`srv:${track.id}`),position:audio.currentTime || 0,playing:Boolean(current()) && !audio.paused && !audio.ended,shuffleEnabled:state.shuffle,repeatMode:['off','all','one'][state.repeat]};
+}
+function mayControl(action) { return !roomClient.active || Boolean(state.room && (!roomClient.owner || roomClient.hostReady) && canControl(state.room,state.user?.id,action)); }
+const roomControls = [['controlPauseHostOnly','Пауза'],['controlSeekHostOnly','Перемотка'],['controlSkipHostOnly','Смена трека'],['controlShuffleHostOnly','Перемешивание'],['controlRepeatHostOnly','Повтор'],['controlPlaylistHostOnly','Очередь']];
+function participantCount(count) {
+  const form = pluralRules.select(count);
+  return count+' '+(form==='one'?'участник':form==='few'?'участника':'участников');
+}
+function roomSessionHtml() {
+  if (!roomClient.active) return '';
+  const room = state.room, owner = roomClient.owner;
+  const status = {connecting:'Подключаемся к комнате…',connected:room?.hostRecovering?'Хост восстанавливает соединение…':'Вы слушаете вместе',reconnecting:'Связь прервана. Переподключаемся…'}[state.roomStatus] || 'Комната совместного прослушивания';
+  let html = `<div class="room-session-heading"><strong>${esc(status)}</strong><button class="button secondary" data-action="leave-room">${owner?'Закрыть комнату':'Выйти'}</button></div>`;
+  if (state.roomBlocked) html += '<p>Браузер ждёт вашего нажатия, чтобы включить звук.</p><button class="button" data-action="room-resume">Включить звук и синхронизироваться</button>';
+  if (room) html += `<p class="muted">${participantCount(room.participantIds?.length || 1)} · ${owner?'Вы — хост':'Управление зависит от разрешений хоста'}</p>`;
+  if (room && mayControl('playlist')) html += '<div class="playlist-actions"><a class="button secondary" href="#search">Добавить треки</a><a class="button secondary" href="#library">Выбрать плейлист</a></div>';
+  if (owner) {
+    const controls = roomControls;
+    html += `<details class="room-controls"><summary>Разрешения гостей</summary><div class="playlist-actions">${controls.map(([field,label])=>`<button class="chip ${room[field]===false?'active':''}" aria-pressed="${room[field]===false}" data-action="room-setting" data-field="${field}">${label}: ${room[field]===false?'разрешено':'только хост'}</button>`).join('')}</div><button class="chip" data-action="room-setting" data-field="privateRoom">${room.isOpen?'Открытая комната':'Только друзья'} · изменить</button></details>`;
+    const guests = (room.participantIds || []).filter(id=>Number(id)!==Number(state.user.id));
+    if (guests.length) html += `<details><summary>Участники</summary>${guests.map(id=>`<p>Слушатель ${id} <button class="chip" data-action="room-kick" data-id="${id}">Исключить</button></p>`).join('')}</details>`;
   }
-  if (snapshot.playing && audio.paused) await audio.play().catch(()=>toast('Браузер ждёт нажатия Play для синхронизации звука.'));
-  if (!snapshot.playing && !audio.paused) audio.pause();
-  paintTrack();
+  return html;
 }
-function leaveRoom() { if (state.roomSocket) state.roomSocket.close(); state.roomSocket = null; state.room = null; }
+let roomUiHtml = '';
+const roomPlayback = new RoomPlayback({
+  audio, read:playbackState,
+  getTrack:async(id,{signal})=>state.tracks.get(id) || normalize(await api(`/tracks/${id}`,{signal})),
+  peekTrack:id=>state.tracks.get(id),
+  onQueue:(queue,index)=>{if(current()?.id!==queue[index]?.id)reportedTrack=null;state.queue=queue;state.index=index;},
+  onModes:(shuffle,repeat)=>{state.shuffle=shuffle;state.repeat=Math.max(0,['off','all','one'].indexOf(repeat));paintModes();},
+  onPaint:()=>{if(current())paintTrack();else{audio.removeAttribute('src');audio.load();$('playerTitle').textContent='Комната ждёт первый трек';$('playerArtist').textContent='MiMusic';paintPlayback();paintPosition();renderQueue();}},
+  onBlocked:blocked=>{if(blocked)toast('Нажмите Play, чтобы включить звук комнаты.');},
+});
+const roomClient = new ColistenClient({
+  api,playback:roomPlayback,userId:()=>state.user?.id,token:()=>state.token,storage:sessionStorage,
+  socketUrl:(id,token)=>`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/ws/room/${encodeURIComponent(id)}?token=${encodeURIComponent(token)}`,
+  notice:toast,
+  onChange:({room,status,blocked})=>{state.room=room;state.roomStatus=status;state.roomBlocked=blocked;paintPlayback();paintPosition();const html=roomSessionHtml();const panel=$('roomSession');
+    if(panel&&html!==roomUiHtml){
+      const expanded=Array.from(panel.querySelectorAll('details'),item=>item.open);
+      const focus=panel.contains(document.activeElement)?document.activeElement.dataset.field:null;
+      panel.innerHTML=html;
+      panel.querySelectorAll('details').forEach((item,index)=>item.open=Boolean(expanded[index]));
+      if(focus) Array.from(panel.querySelectorAll('[data-field]')).find(el=>el.dataset.field===focus)?.focus({preventScroll:true});
+      roomUiHtml=html;
+    }
+    const create=document.querySelector('[data-action="create-room"]');
+    if(create)create.hidden=roomClient.active;},
+});
+function leaveRoom() { return roomClient.leave(); }
+window.addEventListener('pagehide',()=>roomClient.suspend());
+window.addEventListener('pageshow',()=>void roomClient.resume());
+window.addEventListener('online',()=>void roomClient.resume());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){void roomClient.resume();roomClient.heartbeat();}});
 function syncRoomCardProgress(base) {
   clearInterval(roomProgressTimer); roomProgressTimer = null;
   if (base !== 'rooms' && base !== 'room') return;
@@ -370,31 +425,84 @@ function syncRoomCardProgress(base) {
   };
   refresh(); roomProgressTimer = setInterval(refresh, 750);
 }
-async function createRoom() {
+function configureRoom() {
+  if(!state.user)return authDialog();
+  if(roomClient.active)return;
+  const summary = current() ? esc(current().title)+' · '+trackCount(state.queue.length) : 'После создания комнаты выберите треки или плейлист.';
+  openDialog(`<h2 id="dialogTitle">Создать комнату</h2><p class="muted">${summary}</p>
+    <form id="newRoomForm">
+      <label class="field-label">Кто может войти<select name="access">
+        <option value="friends">Только друзья</option><option value="open">Все</option>
+      </select></label>
+      <fieldset class="room-permissions"><legend>Права гостей</legend>
+      ${roomControls.map(([field,label])=>`<label><input type="checkbox" name="${field}"> ${label}</label>`).join('')}
+      </fieldset>
+      <p role="alert"></p><button class="button" type="submit">Создать комнату</button>
+    </form>`);
+  $('newRoomForm').onsubmit=async event=>{
+    event.preventDefault();
+    const form=event.currentTarget, values=new FormData(form), button=form.querySelector('button');
+    if(button.disabled)return;
+    button.disabled=true;
+    try {
+      await createRoom(values.get('access')==='open',Object.fromEntries(roomControls.map(([key])=>[key,!values.has(key)])));
+      if(form.isConnected)closeDialog();
+    } catch (error) { form.querySelector('[role=alert]').textContent=error.message;button.disabled=false; }
+  };
+}
+
+function addQueueTracks(tracks) {
+  if(!mayControl('playlist'))return toast('Менять очередь может только хост.');
+  const ids=new Set(state.queue.map(track=>track.id));
+  const additions=[];
+  for(const track of tracks)if(track&&!ids.has(track.id)){ids.add(track.id);additions.push(track);}
+  if(!additions.length)return toast('Эти треки уже в очереди.');
+  if(ids.size>1000)return toast('В очереди может быть до 1000 треков.');
+  const queue=[...state.queue,...additions];
+  if(roomClient.request('playlist',{queueTrackIds:queue.map(t=>t.id),queueTrackKeys:queue.map(t=>'srv:'+t.id)}))return;
+  state.queue=queue;
+  if(state.index<0){void playIndex(0);return;}
+  renderQueue();pushRoomState();
+  toast('В очередь добавлено · '+trackCount(additions.length));
+}
+
+function chooseTrackDestination(id){
+  if(!mayControl('playlist'))return void addToPlaylist(id);
+  openDialog(`<h2 id="dialogTitle">${esc(state.tracks.get(id)?.title)}</h2>
+    <div class="playlist-actions"><button class="button" id="enqueueOne">${roomClient.active?'В очередь комнаты':'В очередь'}</button>
+    <button class="button secondary" id="saveOne">В плейлист</button></div>`);
+  $('enqueueOne').onclick=()=>{closeDialog();addQueueTracks([state.tracks.get(id)]);};
+  $('saveOne').onclick=()=>{closeDialog();void addToPlaylist(id);};
+}
+
+async function createRoom(isOpen=true, permissions={}) {
   if (!state.user) return authDialog();
-  const track = current();
-  const created = await api('/colisten/room', {method:'POST', body:{isOpen:true, trackId:track?.id || null, positionSeconds:audio.currentTime || 0, playing:!!track && !audio.paused, queueTrackKeys:state.queue.map((item)=>`srv:${item.id}`)}});
-  await joinRoom(created.roomId); navigate('rooms');
+  if(roomClient.active)return;
+  const {trackId,trackKey,queueTrackKeys,position,playing,shuffleEnabled,repeatMode} = playbackState();
+  const created = await api('/colisten/room', {method:'POST', body:{
+    isOpen, ...permissions, trackId, trackKey, queueTrackKeys, positionSeconds:position, playing, shuffleEnabled, repeatMode,
+  }});
+  await joinRoom(created.roomId);
+  if(route()==='rooms')await renderView();else navigate('rooms');
 }
-function pushRoomState() {
-  if (!state.room || state.room.ownerId !== state.user?.id) return;
-  const track = current(); if (!track) return;
-  const payload = {type:'command', senderSessionId:'web', senderSeq:++state.roomSeq, commandId:`web:${state.roomSeq}`, baseStateVersion:state.room.stateVersion, trackId:track.id, trackKey:`srv:${track.id}`, queueTrackIds:state.queue.map((item)=>item.id), queueTrackKeys:state.queue.map((item)=>`srv:${item.id}`), position:audio.currentTime || 0, playing:!audio.paused, explicitAction:true};
-  if (state.roomSocket?.readyState === WebSocket.OPEN) state.roomSocket.send(JSON.stringify(payload));
-  else void api(`/colisten/room/${state.room.roomId}/host-state`, {method:'POST', body:payload}).catch(()=>{});
-}
+function pushRoomState() { void roomClient.publish(true); }
 function paintTrack() {
   const track=current();if(!track)return;
-  $('playerTitle').textContent=track.title;$('playerArtist').textContent=track.artist;$('playerCover').innerHTML=cover(track);
-  $('fullPlayerTitle').textContent=track.title;$('fullPlayerArtist').textContent=track.artist;$('fullPlayerArt').innerHTML=cover(track);
-  applyTrackPalette(track);
+  $('playerTitle').textContent=track.title;$('playerArtist').textContent=track.artist;
+  $('fullPlayerTitle').textContent=track.title;$('fullPlayerArtist').textContent=track.artist;
+  if ($('playerCover').dataset.trackId !== String(track.id)) {
+    $('playerCover').dataset.trackId=String(track.id);
+    $('playerCover').innerHTML=cover(track);
+    $('fullPlayerArt').innerHTML=cover(track,'',512);
+    applyTrackPalette(track);
+  }
   updateLikes();paintPlayback();paintPosition();renderQueue();
   if('mediaSession' in navigator&&'MediaMetadata' in window){navigator.mediaSession.metadata=new MediaMetadata({title:track.title,artist:track.artist,album:'MiMusic',artwork:[{src:new URL(`/tracks/${track.id}/cover`,location.origin).href}]});}
 }
 function paintPosition(){
   const duration=Number.isFinite(audio.duration)?audio.duration:0;const position=audio.currentTime||0;
   $('elapsed').textContent=clock(position);$('duration').textContent=clock(duration||current()?.duration);
-  $('seek').disabled=!duration;$('seek').max=String(duration||100);
+  $('seek').disabled=!duration||!mayControl('seek');$('fullSeek').disabled=$('seek').disabled;$('seek').max=String(duration||100);
   $('seek').value=String(position);
   $('seek').style.setProperty('--progress',`${duration?Math.min(100,position/duration*100):0}%`);
   $('seek').setAttribute('aria-valuetext',`${clock(position)} из ${clock(duration)}`);
@@ -403,8 +511,9 @@ function paintPosition(){
 
 function applyTrackPalette(track) {
   if (!state.paletteEnabled || !track) return document.documentElement.classList.remove('track-palette');
-  const image = new Image(); image.crossOrigin = 'anonymous'; image.src = `/tracks/${track.id}/cover`;
+  const image = new Image(); image.crossOrigin = 'anonymous'; image.src = `/tracks/${track.id}/cover?size=96`;
   image.onload = () => { try {
+    if(current()?.id!==track.id||!state.paletteEnabled)return;
     const canvas = document.createElement('canvas'); canvas.width = canvas.height = 24;
     const ctx = canvas.getContext('2d', {willReadFrequently:true}); ctx.drawImage(image, 0, 0, 24, 24);
     const pixels = ctx.getImageData(0,0,24,24).data; const samples = [];
@@ -428,7 +537,7 @@ function applyTrackPalette(track) {
     paletteAnimation = root.animate([previous, palette], {duration: 1500, easing: 'cubic-bezier(.22,.8,.25,1)'});
     document.documentElement.classList.add('track-palette');
   } catch { document.documentElement.classList.remove('track-palette'); } };
-  image.onerror = () => document.documentElement.classList.remove('track-palette');
+  image.onerror = () => {if(current()?.id===track.id)document.documentElement.classList.remove('track-palette');};
 }
 function toggleFullPlayer(show = !$('fullPlayer').hidden) {
   const player = $('fullPlayer'); clearTimeout(fullPlayerTimer);
@@ -445,6 +554,7 @@ function toggleFullPlayer(show = !$('fullPlayer').hidden) {
 $('closeFullPlayer').onclick = () => toggleFullPlayer(false);
 $('fullPlayPause').onclick = () => void togglePlayback(); $('fullPrevious').onclick = previous; $('fullNext').onclick = () => next();
 $('fullSeek').addEventListener('input', () => { $('seek').value = $('fullSeek').value; $('seek').dispatchEvent(new Event('input')); });
+$('fullSeek').addEventListener('change', () => seekTo($('fullSeek').value));
 $('fullLike').onclick = () => { if (current()) void toggleLike(current().id); }; $('fullShuffle').onclick = toggleShuffle; $('fullRepeat').onclick = toggleRepeat;
 $('fullQueue').onclick = () => { toggleFullPlayer(false); showQueue(true); }; $('fullMute').onclick = () => $('mute').click();
 $('fullVolume').addEventListener('input', () => { $('volume').value = $('fullVolume').value; $('volume').dispatchEvent(new Event('input')); });
@@ -454,39 +564,62 @@ $('playerCover').closest('.now-playing').addEventListener('click', (event) => { 
 let reportedTrack = null;
 async function playIndex(index) {
   if(index<0||index>=state.queue.length)return;
+  if(roomClient.request('skip',{trackId:state.queue[index].id,trackKey:`srv:${state.queue[index].id}`,position:0,playing:true}))return;
+  if(!mayControl('skip'))return toast('Подождите подключения к комнате.');
+  roomClient.interruptApply();
   const version=++state.playVersion;state.index=index;reportedTrack=null;
   audio.src=`/tracks/${current().id}/stream`;audio.load();paintTrack();
-  try{await audio.play();if(version===state.playVersion)paintPlayback();}
+  try{await audio.play();if(version===state.playVersion){paintPlayback();pushRoomState();}}
   catch(error){if(version===state.playVersion&&error.name!=='AbortError')toast(error.name==='NotAllowedError'?'Нажмите кнопку воспроизведения, чтобы включить звук.':'Не удалось воспроизвести трек. Попробуйте другой.');}
 }
 function startTrack(id){
   if(current()?.id===id){void togglePlayback();return;}
   const index=state.visible.findIndex((t)=>t.id===id);
+  if(roomClient.active&&!roomClient.owner){
+    const existing=state.queue.findIndex(track=>track.id===id);if(existing>=0)return void playIndex(existing);
+    if(!mayControl('skip')||!mayControl('playlist'))return toast('Хост ограничил смену треков и очереди.');
+    const queue=index>=0?state.visible:[state.tracks.get(id)].filter(Boolean);
+    roomClient.request('playlist',{trackId:id,trackKey:`srv:${id}`,queueTrackIds:queue.map(t=>t.id),queueTrackKeys:queue.map(t=>`srv:${t.id}`),position:0,playing:true});return;
+  }
+  if(!mayControl('skip'))return toast('Подождите подключения к комнате.');
   state.queue=index>=0?[...state.visible]:[state.tracks.get(id)].filter(Boolean);state.index=index>=0?index:0;
   if(state.shuffle)shuffleTail();void playIndex(state.index);
 }
-async function togglePlayback(){if(!current())return;if(!audio.paused){audio.pause();return;}try{await audio.play();}catch(error){if(error.name!=='AbortError')toast('Не удалось включить воспроизведение. Попробуйте ещё раз.');}}
+async function togglePlayback(){
+  if(!current())return;
+  if(state.roomBlocked&&state.room?.playing)return roomClient.resumeAudio();
+  if(roomClient.request('pause',{playing:audio.paused}))return;
+  if(!mayControl('pause'))return toast('Подождите подключения к комнате.');
+  roomClient.interruptApply();
+  if(!audio.paused){audio.pause();pushRoomState();return;}
+  try{await audio.play();pushRoomState();}catch(error){if(error.name!=='AbortError')toast('Не удалось включить воспроизведение. Попробуйте ещё раз.');}
+}
 function next(auto=false){
   if(!current())return;
-  if(auto&&state.repeat===2){audio.currentTime=0;void togglePlayback();return;}
+  if(auto&&roomClient.active&&!roomClient.owner){roomClient.send({type:'request_state'});return;}
+  if(auto&&state.repeat===2){audio.currentTime=0;void audio.play().then(pushRoomState).catch(()=>toast('Нажмите Play для продолжения.'));return;}
   let index=state.index+1;
-  if(index>=state.queue.length){if(state.repeat===1||!auto)index=0;else{paintPlayback();return;}}
+  if(index>=state.queue.length){if(state.repeat===1||!auto)index=0;else{paintPlayback();pushRoomState();return;}}
   void playIndex(index);
 }
-function previous(){if(audio.currentTime>3){audio.currentTime=0;paintPosition();return;}void playIndex(Math.max(0,state.index-1));}
+function previous(){if(audio.currentTime>3){seekTo(0);return;}void playIndex(Math.max(0,state.index-1));}
 function shuffleTail(){const tail=state.queue.slice(state.index+1);for(let i=tail.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[tail[i],tail[j]]=[tail[j],tail[i]];}state.queue=[...state.queue.slice(0,state.index+1),...tail];renderQueue();}
 function renderQueue(){
+  if($('queuePanel').hidden)return;
   $('queueList').innerHTML=state.queue.length?state.queue.map((track,i)=>`<button class="queue-item ${i===state.index?'current':''}" data-action="queue-play" data-index="${i}"><span>${i+1}</span><div><strong>${esc(track.title)}</strong><p>${esc(track.artist)}</p></div></button>`).join(''):'<p class="muted">Выберите трек, и здесь появится очередь.</p>';
 }
 function showQueue(show){$('queuePanel').hidden=!show;$('queueToggle').setAttribute('aria-expanded',String(show));if(show)renderQueue();}
 $('queueToggle').onclick=()=>showQueue($('queuePanel').hidden);$('closeQueue').onclick=()=>showQueue(false);
 $('playPause').onclick=()=>void togglePlayback();$('next').onclick=()=>next();$('previous').onclick=previous;
 $('playerLike').onclick=()=>{if(current())void toggleLike(current().id);};
-function toggleShuffle(){state.shuffle=!state.shuffle;for(const id of ['shuffle','queueShuffle','fullShuffle'])$(id).setAttribute('aria-pressed',String(state.shuffle));if(state.shuffle)shuffleTail();toast(state.shuffle?'Оставшаяся очередь перемешана.':'Следующие подборки будут играть по порядку.');}
-function toggleRepeat(){state.repeat=(state.repeat+1)%3;const label=['Повтор выключен','Повтор очереди','Повтор трека'][state.repeat];for(const id of ['repeat','queueRepeat','fullRepeat'])$(id).setAttribute('aria-pressed',String(state.repeat!==0));$('repeat').setAttribute('aria-label',label);$('fullRepeat').setAttribute('aria-label',label);$('repeat').innerHTML=state.repeat===2?'1':icon('repeat');$('queueRepeat').textContent=label;toast(label);}
+function paintModes(){for(const id of ['shuffle','queueShuffle','fullShuffle'])$(id).setAttribute('aria-pressed',String(state.shuffle));const label=['Повтор выключен','Повтор очереди','Повтор трека'][state.repeat];for(const id of ['repeat','queueRepeat','fullRepeat'])$(id).setAttribute('aria-pressed',String(state.repeat!==0));$('repeat').setAttribute('aria-label',label);$('fullRepeat').setAttribute('aria-label',label);$('repeat').innerHTML=state.repeat===2?'1':icon('repeat');$('queueRepeat').textContent=label;}
+function toggleShuffle(){if(roomClient.request('shuffle',{shuffleEnabled:!state.shuffle}))return;if(!mayControl('shuffle'))return;roomClient.interruptApply();state.shuffle=!state.shuffle;paintModes();if(state.shuffle)shuffleTail();pushRoomState();toast(state.shuffle?'Оставшаяся очередь перемешана.':'Следующие подборки будут играть по порядку.');}
+function toggleRepeat(){const repeat=(state.repeat+1)%3;if(roomClient.request('repeat',{repeatMode:['off','all','one'][repeat]}))return;if(!mayControl('repeat'))return;roomClient.interruptApply();state.repeat=repeat;paintModes();pushRoomState();toast(['Повтор выключен','Повтор очереди','Повтор трека'][state.repeat]);}
 $('shuffle').onclick=toggleShuffle;$('queueShuffle').onclick=toggleShuffle;
 $('repeat').onclick=toggleRepeat;$('queueRepeat').onclick=toggleRepeat;
-$('seek').addEventListener('input',()=>{if(Number.isFinite(audio.duration)){audio.currentTime=Number($('seek').value);$('elapsed').textContent=clock(audio.currentTime);paintPosition();}});
+function seekTo(value){if(!Number.isFinite(audio.duration))return;const position=Math.max(0,Math.min(audio.duration,Number(value)||0));if(roomClient.request('seek',{position}))return;if(!mayControl('seek'))return;roomClient.interruptApply();audio.currentTime=position;paintPosition();pushRoomState();}
+$('seek').addEventListener('input',()=>{$('elapsed').textContent=clock($('seek').value);});
+$('seek').addEventListener('change',()=>seekTo($('seek').value));
 audio.volume=.8;
 function paintVolume(){const value=audio.muted?0:audio.volume;for(const id of ['volume','fullVolume']){$(id).value=String(value);$(id).style.setProperty('--progress',`${value*100}%`);}$('mute').innerHTML=icon(audio.muted||!audio.volume?'mute':'volume');$('fullMute').innerHTML=$('mute').innerHTML;$('mute').setAttribute('aria-label',audio.muted?'Включить звук':'Выключить звук');$('fullMute').setAttribute('aria-label',$('mute').getAttribute('aria-label'));}
 $('volume').addEventListener('input',()=>{audio.volume=Number($('volume').value);audio.muted=false;paintVolume();});
@@ -500,10 +633,9 @@ audio.addEventListener('timeupdate',()=>{
 });
 audio.addEventListener('loadedmetadata',paintPosition);audio.addEventListener('durationchange',paintPosition);
 audio.addEventListener('play',paintPlayback);audio.addEventListener('pause',paintPlayback);audio.addEventListener('ended',()=>next(true));
-audio.addEventListener('play',pushRoomState); audio.addEventListener('pause',pushRoomState); audio.addEventListener('seeked',pushRoomState); audio.addEventListener('ended',pushRoomState);
 audio.addEventListener('error',()=>{paintPlayback();if(current())toast('Аудиофайл недоступен или его формат не поддерживается браузером.');});
 if('mediaSession' in navigator){
-  const handlers={play:()=>void audio.play().catch(()=>toast('Нажмите Play в браузере.')),pause:()=>audio.pause(),previoustrack:previous,nexttrack:()=>next(),seekto:(details)=>{if(Number.isFinite(audio.duration))audio.currentTime=Math.min(audio.duration,Math.max(0,details.seekTime));}};
+  const handlers={play:()=>{if(audio.paused)void togglePlayback();},pause:()=>{if(!audio.paused)void togglePlayback();},previoustrack:previous,nexttrack:()=>next(),seekto:(details)=>seekTo(details.seekTime)};
   for(const [name,handler] of Object.entries(handlers)){try{navigator.mediaSession.setActionHandler(name,handler);}catch{/* Optional browser capability. */}}
 }
 document.addEventListener('keydown',(event)=>{
@@ -518,13 +650,18 @@ document.addEventListener('click',(event)=>{
   const button=event.target.closest('[data-action]');if(!button||button.disabled)return;
   const id=Number(button.dataset.id);
   switch(button.dataset.action){
-    case 'play':startTrack(id);break;case 'like':void toggleLike(id);break;case 'add':void addToPlaylist(id);break;
+    case 'rows-more':showMoreRows(button);break;
+    case 'play':startTrack(id);break;case 'like':void toggleLike(id);break;case 'add':chooseTrackDestination(id);break;
     case 'login':authDialog();break;case 'retry':void renderView();break;case 'create':playlistForm();break;
     case 'edit-playlist':playlistForm(true);break;case 'upload':uploadDialog();break;
     case 'remove':void removeFromPlaylist(id,button);break;case 'queue-play':void playIndex(Number(button.dataset.index));break;
     case 'join-room':void joinRoom(button.dataset.room).catch((error)=>toast(error.message));break;
-    case 'create-room':void createRoom().catch((error)=>toast(error.message));break;
-    case 'leave-room':leaveRoom();void renderView();break;
+    case 'create-room':configureRoom();break;
+    case 'queue-playlist':addQueueTracks(state.visible);break;
+    case 'leave-room':void leaveRoom().then(()=>renderView());break;
+    case 'room-resume':void roomClient.resumeAudio();break;
+    case 'room-setting':{const field=button.dataset.field;void roomClient.settings(field==='privateRoom'?{privateRoom:state.room?.isOpen}:{[field]:state.room?.[field]===false});break;}
+    case 'room-kick':void roomClient.kick(id);break;
     case 'palette-toggle':state.paletteEnabled=!state.paletteEnabled;localStorage.setItem('mimusic-web-palette',state.paletteEnabled?'on':'off');if(!state.paletteEnabled)document.documentElement.classList.remove('track-palette');else applyTrackPalette(current());void renderView();break;
   }
 });
@@ -535,12 +672,21 @@ $('downloadApp').onclick=async()=>{
 };
 async function restoreBrowserSession() {
   if (!state.token) return;
+  const restoreToken=state.token,restoreVersion=state.authVersion;
   try {
     const me = await api('/me');
+    if(state.token!==restoreToken||state.authVersion!==restoreVersion)return;
     state.authVersion++; state.user = {id:me.id, nickname:me.nickname, ...me};
-    const [liked, playlists] = await Promise.allSettled([api(`/users/${me.id}/loved`), api('/me/playlists')]);
-    state.liked = new Set(liked.status === 'fulfilled' ? normalizeList(liked.value).map((track)=>track.id) : []);
-    state.playlists = playlists.status === 'fulfilled' ? playlists.value : [];
-  } catch { resetAccount(); }
+    renderAccount();void roomClient.restore().catch(error=>toast(error.message));
+    const authVersion=state.authVersion,revision=apiRevision;
+    void Promise.allSettled([api(`/users/${me.id}/loved`,{cacheMs:15000}),api('/me/playlists',{cacheMs:15000})]).then(([liked,playlists])=>{
+      if(authVersion!==state.authVersion||revision!==apiRevision)return;
+      if(liked.status==='fulfilled')state.liked=new Set(normalizeList(liked.value).map(track=>track.id));
+      if(playlists.status==='fulfilled')state.playlists=playlists.value;
+      renderAccount();updateLikes();
+    });
+  } catch(error) { if(error.status===401)resetAccount();else toast('Не удалось восстановить сеанс. Повторим после подключения.'); }
 }
-void restoreBrowserSession().finally(() => { renderAccount(); void renderView(); });
+void renderView();
+void restoreBrowserSession().finally(()=>{renderAccount();if(state.user)void renderView();});
+window.addEventListener('online',()=>{if(state.token&&!state.user)void restoreBrowserSession().then(()=>renderView());});
